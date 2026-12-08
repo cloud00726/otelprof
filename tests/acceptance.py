@@ -1,0 +1,606 @@
+#!/usr/bin/env python3
+"""End-to-end acceptance against the native binary and Collector pdata."""
+import argparse
+import base64
+import copy
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run(program, *args, code=0):
+    command = [str(program), *map(str, args)]
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == code, (
+        f"{command}\nexit={result.returncode} expected={code}\n"
+        f"stdout={result.stdout}\nstderr={result.stderr}"
+    )
+    return result.stdout
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+    return path
+
+
+def profile(payload, batch=0):
+    return payload["resourceProfiles"][batch]["scopeProfiles"][0]["profiles"][0]
+
+
+def records(payload, batch=0):
+    return profile(payload, batch)["samples"]
+
+
+def contains_code(report, code, path_fragment=""):
+    return next(
+        (item for item in report["diagnostics"]
+         if item["code"] == code and path_fragment in item["path"]),
+        None,
+    )
+
+
+
+def nested_export(depth):
+    """Build matching JSON and Protobuf without encoding through otelprof."""
+    def varint(n):
+        out = bytearray()
+        while n > 127:
+            out.append((n & 127) | 128)
+            n >>= 7
+        out.append(n)
+        return bytes(out)
+
+    def field(n, payload):
+        return varint(n * 8 + 2) + varint(len(payload)) + payload
+
+    names = ("mappingTable", "locationTable", "functionTable", "linkTable",
+             "stringTable", "attributeTable", "stackTable")
+    dictionary = {name: [""] if name == "stringTable" else [{}] for name in names}
+    value, wire = {"stringValue": "leaf"}, field(1, b"leaf")
+    # Root is depth zero. ResourceProfiles, Resource, KeyValue and AnyValue
+    # bring the string-valued leaf to depth four.
+    remaining = depth - 4
+    if remaining % 2:
+        value = {"kvlistValue": {"values": [{"key": "nested", "value": value}]}}
+        wire = field(6, field(1, field(1, b"nested") + field(2, wire)))
+        remaining -= 3
+    for _ in range(remaining // 2):
+        value = {"arrayValue": {"values": [value]}}
+        wire = field(5, field(1, wire))
+    resource = {"attributes": [{"key": "depth", "value": value}]}
+    return (
+        {"resourceProfiles": [{"resource": resource}], "dictionary": dictionary},
+        field(1, field(1, field(1, field(1, b"depth") + field(2, wire))))
+        + field(2, b"".join(field(n, b"") for n in range(1, 8))),
+    )
+
+
+def check_boundaries(report, temp, a, b):
+    for depth in (63, 64, 65):
+        data, wire = nested_export(depth)
+        json_input = write_json(temp / f"depth-{depth}.json", data)
+        pb_input = temp / f"depth-{depth}.pb"
+        pb_input.write_bytes(wire)
+        for source in (json_input, pb_input):
+            result = report("validate", source, code=int(depth == 65))
+            assert bool(contains_code(result, "nesting_limit")) == (depth == 65)
+            for extension in ("pb", "json"):
+                for flags in ((), ("--verify",)):
+                    target = temp / f"boundary-{source.suffix[1:]}.{extension}"
+                    target.write_bytes(b"old target")
+                    report("merge", source, "--output", target, *flags, code=int(depth == 65))
+                    if depth <= 64:
+                        report("verify", source, "--candidate", target)
+                    else:
+                        assert target.read_bytes() == b"old target"
+                        assert not list(temp.glob(".otelprof-*"))
+    limit = max(a.stat().st_size, b.stat().st_size)
+    for extension in ("pb", "json"):
+        for flags in ((), ("--verify",)):
+            target = temp / f"oversize.{extension}"
+            rejected = report("merge", a, b, "--output", target, *flags, "--max-input-bytes", limit, code=1)
+            assert contains_code(rejected, "input_limit")
+            assert rejected["statistics"]["output_committed"] is False
+            assert not target.exists() and not list(temp.glob(".otelprof-*"))
+    probe = temp / "bytes-at-limit.pb"
+    report("merge", a, b, "--output", probe)
+    report("merge", a, b, "--output", probe, "--verify", "--max-input-bytes", probe.stat().st_size)
+
+
+def check_pairing(report, temp, template):
+    def scope(value):
+        return value["resourceProfiles"][0]["scopeProfiles"][0]
+
+    def errors(doc):
+        return [d for d in doc["diagnostics"] if d["severity"] == "error"]
+
+    original = copy.deepcopy(template)
+    original["resourceProfiles"] = original["resourceProfiles"][:1]
+    scope(original)["profiles"].append(copy.deepcopy(profile(original)))
+    for i, row in enumerate(scope(original)["profiles"]):
+        row["profileId"] = base64.b64encode(bytes([i + 1]) * 16).decode()
+    source = write_json(temp / "pair-source.json", original)
+    candidate = copy.deepcopy(original)
+    scope(candidate)["profiles"].reverse()
+    target = write_json(temp / "pair-candidate.json", candidate)
+    for flags in ((), ("--relaxed-groups",)):
+        report("verify", source, "--candidate", target, *flags)
+    for i, row in enumerate(scope(candidate)["profiles"]):
+        row["durationNano"] = str(400 + i)
+    write_json(target, candidate)
+    for flags in ((), ("--relaxed-groups",)):
+        found = errors(report("verify", source, "--candidate", target, *flags, code=1))
+        assert len(found) == 2 and all(d["path"].endswith(".duration_nano") for d in found), found
+        for d in found:
+            i = int(d["actual"]) - 400
+            assert f".profiles[{1-i}]." in d["source"] and f".profiles[{i}]." in d["candidate"], d
+
+    for with_duplicate in (False, True):
+        left = copy.deepcopy(original)
+        rows = scope(left)["profiles"]
+        for row in rows:
+            if with_duplicate:
+                row["profileId"] = rows[0]["profileId"]
+            else:
+                row.pop("profileId")
+        # Leave one exact match. A duplicated ID in the original sibling sets
+        # must not become a reliable anchor after the exact match is removed.
+        right = copy.deepcopy(left)
+        changed = scope(right)["profiles"][1]
+        changed["durationNano"] = "700"
+        changed["samples"][0]["values"] = ["74"]
+        write_json(source, left)
+        write_json(target, right)
+        for flags in ((), ("--relaxed-groups",)):
+            found = errors(report("verify", source, "--candidate", target, *flags, code=1))
+            assert {d["code"] for d in found} == {"missing_record", "added_record"}, found
+
+    # A new unique ID is a replacement even when its samples are identical.
+    write_json(source, original)
+    replacement = copy.deepcopy(original)
+    scope(replacement)["profiles"][0]["profileId"] = base64.b64encode(bytes([9]) * 16).decode()
+    write_json(target, replacement)
+    for flags in ((), ("--relaxed-groups",)):
+        found = errors(report("verify", source, "--candidate", target, *flags, code=1))
+        assert {d["code"] for d in found} == {"missing_record", "added_record"}, found
+
+    # A unique equal child collection provides an anchor for a Profile without an ID.
+    left = copy.deepcopy(original)
+    rows = scope(left)["profiles"]
+    for row in rows:
+        row.pop("profileId")
+    rows[1]["samples"][0]["values"] = ["23"]
+    right = copy.deepcopy(left)
+    scope(right)["profiles"].reverse()
+    scope(right)["profiles"][0]["durationNano"] = "710"
+    write_json(source, left)
+    write_json(target, right)
+    found = errors(report("verify", source, "--candidate", target, code=1))
+    assert len(found) == 1 and found[0]["path"].endswith(".duration_nano"), found
+    assert ".profiles[1]." in found[0]["source"] and ".profiles[0]." in found[0]["candidate"]
+
+
+def check_report_stages(cli, report, temp, a, b):
+    output = temp / "report-output.pb"
+    bad_report = temp / "usage-must-not-write.json"
+    failed = subprocess.run(
+        [cli, "merge", a, "--report", bad_report, "--json"], capture_output=True, text=True,
+    )
+    assert failed.returncode == 2 and "error usage" in failed.stderr
+    assert contains_code(json.loads(failed.stdout), "usage") and not bad_report.exists()
+    separated = subprocess.run(
+        [cli, "merge", "--", "--json"], capture_output=True, text=True,
+    )
+    assert separated.returncode == 2 and separated.stdout == "" and "error usage" in separated.stderr
+
+    directory = temp / "report-directory"
+    directory.mkdir()
+    for path in (directory, temp / "no-parent" / "report.json", a, output):
+        rejected = report("merge", a, b, "--output", output, "--report", path, "--verify", code=2)
+        assert rejected["stages"] == {"verification": "skipped", "output": "skipped", "report": "failed"}
+        assert not output.exists() and not list(temp.glob(".otelprof-*"))
+
+    rejected = report("verify", a, "--candidate", b, "--report", b, code=2)
+    assert rejected["stages"]["verification"] == "skipped"
+    assert rejected["stages"]["report"] == "failed"
+
+    requested = temp / "success-report.json"
+    success = run(cli, "merge", a, b, "--output", output, "--verify", "--report", requested, "--json")
+    assert success == requested.read_text()
+    assert json.loads(success)["stages"] == {"verification": "passed", "output": "committed", "report": "written"}
+    assert report("verify", a, b, "--candidate", output)["stages"]["verification"] == "passed"
+
+
+
+def varint(n):
+    out = bytearray()
+    while n > 127:
+        out.append((n & 127) | 128)
+        n >>= 7
+    out.append(n)
+    return bytes(out)
+
+
+def read_varint(data, offset):
+    value = 0
+    for shift in range(0, 70, 7):
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value, offset
+    raise AssertionError("varint exceeds 64 bits")
+
+
+def wire_field(number, wire, body):
+    tag = varint(number * 8 + wire)
+    return tag + (varint(len(body)) if wire == 2 else b"") + body
+
+
+def wire_fields(data):
+    offset = 0
+    while offset < len(data):
+        tag, offset = read_varint(data, offset)
+        wire = tag % 8
+        start = offset
+        if wire == 0:
+            _, offset = read_varint(data, offset)
+        elif wire == 1:
+            offset += 8
+        elif wire == 2:
+            length, start = read_varint(data, offset)
+            offset = start + length
+        elif wire == 5:
+            offset += 4
+        else:
+            raise AssertionError(f"unexpected wire type {wire}")
+        assert offset <= len(data)
+        yield tag // 8, wire, data[start:offset]
+
+
+def wire_variant(data, schema, mode):
+    """Rewrite tags independently of the otelprof schema or codec."""
+    output = bytearray()
+    for number, wire, body in wire_fields(data):
+        field = schema.get(number)
+        if isinstance(field, dict):
+            body = wire_variant(body, field, mode)
+        elif isinstance(field, int):
+            assert wire == 2
+            values = []
+            offset = 0
+            while offset < len(body):
+                end = read_varint(body, offset)[1] if field == 0 else offset + 8
+                assert end <= len(body)
+                values.append(body[offset:end])
+                offset = end
+            for i, value in enumerate(values):
+                packed = mode == "packed" or (mode == "mixed" and i % 2 == 0)
+                output.extend(wire_field(number, 2 if packed else field, value))
+            continue
+        output.extend(wire_field(number, wire, body))
+    return bytes(output)
+
+
+def check_wire_variants(cli, go, report, temp, a):
+    template = json.loads(run(go, "dump", a))
+    profile(template)["samples"][0]["values"] = ["-9223372036854775808", "2", "9223372036854775807", "-1"]
+    profile(template)["samples"][0]["timestampsUnixNano"] = ["1", "2", "3", "18446744073709551615"]
+    template["dictionary"]["stackTable"][1]["locationIndices"] = [1, 2, 1, 2]
+    source = write_json(temp / "wire-source.json", template)
+    native = temp / "wire-native.pb"
+    report("merge", source, "--output", native, "--verify")
+    schema = {1: {2: {2: {2: {2: 0, 4: 0, 5: 1}, 11: 0}}},
+              2: {1: {5: 0}, 2: {4: 0}, 7: {1: 0}}}
+    reference = run(go, "snapshot", native)
+    for mode in ("packed", "unpacked", "mixed"):
+        candidate = temp / f"wire-{mode}.pb"
+        candidate.write_bytes(wire_variant(native.read_bytes(), schema, mode))
+        go_normalized = temp / "wire-go-canonical.pb"
+        run(go, "canonical-wire", candidate, go_normalized)
+        assert run(go, "snapshot", go_normalized) == reference
+        report("verify", source, "--candidate", candidate)
+        normalized = temp / "wire-normalized.pb"
+        report("merge", candidate, "--output", normalized, "--verify")
+        assert normalized.read_bytes() == native.read_bytes()
+    mixed = temp / "wire-mixed.pb"
+    mixed.write_bytes(mixed.read_bytes() + wire_field(15, 0, b"\x01"))
+    assert contains_code(report("validate", mixed, code=2), "unknown_field", "#15")
+
+
+def check_budgets(report, temp, a, b, candidate, changed):
+    target = temp / "budget-output.pb"
+    target.write_bytes(b"previous output")
+    aggregate = a.stat().st_size + b.stat().st_size
+    for flag, cap, error in (
+        ("--max-total-input-bytes", aggregate - 1, "total_input_limit"),
+        ("--max-samples", 3, "sample_limit"),
+    ):
+        rejection = report("merge", a, b, "--output", target, flag, cap, code=1)
+        assert contains_code(rejection, error, "input[1]")
+        assert target.read_bytes() == b"previous output"
+    report("merge", a, b, "--output", target, "--verify", "--max-total-input-bytes", aggregate, "--max-samples", 4)
+    for flag, cap, error in (
+        ("--max-total-input-bytes", aggregate, "total_input_limit"),
+        ("--max-samples", 7, "sample_limit"),
+    ):
+        rejection = report("verify", a, b, "--candidate", candidate, flag, cap, code=1)
+        assert contains_code(rejection, error, "candidate")
+    report("validate", a, b, "--max-total-input-bytes", 1, "--max-samples", 1)
+    suppressed = report("verify", a, b, "--candidate", changed, "--max-diagnostic-bytes", 1, code=1)
+    assert suppressed["diagnostics"] == [] and suppressed["omitted_diagnostics"] > 0
+    capped = report("verify", a, b, "--candidate", changed, "--max-diagnostic-bytes", 900, code=1)
+    size = sum(len(json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode()) for d in capped["diagnostics"])
+    assert 0 < size <= 900 and not list(temp.glob(".otelprof-*"))
+
+
+def accept(cli, go, temp, update):
+    count = 0
+
+    def done(text):
+        nonlocal count
+        count += 1
+        print(f"PASS {count:02} {text}", flush=True)
+
+    def report(*args, code=0):
+        data = json.loads(run(cli, *args, "--json", code=code))
+        assert data["report_version"] == 1 and data["exit_code"] == code
+        return data
+
+    run(go, "fixtures", temp)
+    a, b = temp / "a.pb", temp / "b.pb"
+    for name in (a, b):
+        stored = ROOT / "fixtures" / name.name
+        if update:
+            stored.write_bytes(name.read_bytes())
+        assert stored.read_bytes() == name.read_bytes(), f"refresh {stored.name}"
+
+    sample = report("inspect", a, "--sample", "0/0/0/0")["statistics"]["sample"]
+    stack = sample["sample"]["stack"]["locations"]
+    assert [frame["lines"][0]["function"]["name"] for frame in stack] == ["parse", "app"]
+    assert sample["sample"]["values"] == ["9007199254740993"]
+    assert sample["sample"]["timestamps_unix_nano"] == ["1800000000000000001"]
+    assert sample["sample"]["attributes"][0]["unit"] == "count"
+    assert sample["sample"]["link"]["trace_id"]
+    assert sample["profile"]["sample_type"]["unit"] == "nanoseconds"
+    assert report("inspect", a, "--sample", "0/0/0/99", code=2)["diagnostics"][0]["code"] == "sample_selection"
+    done("inspect expands selected sample, ordered frames, link and exact numbers")
+
+    validation = temp / "validation.json"
+    run(cli, "validate", a, b, "--report", validation)
+    assert len(json.loads(validation.read_text())["statistics"]["inputs"]) == 2
+    single = temp / "roundtrip.pb"
+    report("merge", a, "--output", single, "--verify")
+    assert run(go, "snapshot", a) == run(go, "snapshot", single)
+    done("Go → MoonBit binary round trip → Go exact expanded snapshot")
+
+    merged = temp / "merged.pb"
+    merge_report = temp / "merge-report.json"
+    data = report("merge", a, b, "--output", merged, "--verify", "--report", merge_report)
+    assert json.loads(merge_report.read_text()) == data
+    stats = data["statistics"]
+    assert stats["verified"] and stats["output_committed"]
+    assert stats["output"]["samples"] == 4 and stats["output"]["resources"] == 2
+    assert stats["output"]["dictionary"]["function_table"] == 4
+    assert stats["output"]["dictionary"]["attribute_table"] == 2
+    assert stats["output"]["dictionary"]["link_table"] == 2
+    assert stats["output"]["dictionary"]["mapping_table"] == 2
+    assert [batch["output_resource_start"] for batch in stats["batches"]] == [0, 1]
+    for batch, name in enumerate(("parse", "render")):
+        inspected = report("inspect", merged, "--sample", f"{batch}/0/0/0")["statistics"]["sample"]
+        assert inspected["sample"]["stack"]["locations"][0]["lines"][0]["function"]["name"] == name
+        resource = {item["key"]: item["value"] for item in inspected["resource"]["resource"]["attributes"]}
+        scope = {item["key"]: item["value"] for item in inspected["scope"]["scope"]["attributes"]}
+        assert resource["service.name"]["string_value"] == f"svc-{name}"
+        assert resource["nested"]["array_value"]["values"][0]["kvlist_value"]["values"][0]["value"]["string_value"] == name
+        assert scope["scope.key"]["string_value"] == f"scope-{name}"
+        assert scope["scope.bytes"]["bytes_value"] == "AID/XA=="
+    done("merge remaps independent dictionaries, deduplicates common entries and keeps batch offsets")
+
+    go_merged = temp / "go-merged.pb"
+    run(go, "merge", go_merged, a, b)
+    assert run(go, "snapshot", a, b) == run(go, "snapshot", go_merged) == run(go, "snapshot", merged)
+    report("verify", a, b, "--candidate", go_merged)
+    done("Collector MergeTo and MoonBit output agree after independent Go expansion")
+
+    verify_report = temp / "verify-report.json"
+    report("verify", a, b, "--candidate", merged, "--report", verify_report)
+    assert json.loads(verify_report.read_text())["statistics"]["candidate"]["samples"] == 4
+    correct = temp / "candidate-correct.json"
+    report("merge", a, b, "--output", correct, "--verify")
+    good = json.loads(correct.read_text())
+    report("verify", a, b, "--candidate", correct)
+    go_json = temp / "go.unknown"
+    go_json.write_text(run(go, "dump", a))
+    report("verify", a, "--candidate", go_json)
+    report("validate", go_json, "--format", "json")
+    json_binary = temp / "json-roundtrip.pb"
+    report("merge", correct, "--output", json_binary, "--output-format", "pb", "--verify")
+    assert run(go, "snapshot", merged) == run(go, "snapshot", json_binary)
+    done("both formats, explicit/automatic format selection and standalone verify report")
+
+    wrong_stack = copy.deepcopy(good)
+    records(wrong_stack)[0]["stackIndex"] = records(good, 1)[0]["stackIndex"]
+    path = write_json(temp / "wrong-stack.json", wrong_stack)
+    report("validate", path)
+    diff = report("verify", a, b, "--candidate", path, code=1)
+    diagnostic = contains_code(diff, "semantic_mismatch", ".stack.locations[0].lines[0].function.name")
+    assert diagnostic and (diagnostic["expected"], diagnostic["actual"]) == ("parse", "render")
+    assert diagnostic["source"].startswith("input[0]") and diagnostic["candidate"].startswith("candidate.")
+    done("in-range stack swap is structurally valid and fails semantic verification")
+
+    changed = copy.deepcopy(good)
+    attrs = changed["resourceProfiles"][1]["resource"]["attributes"]
+    strings = changed["dictionary"]["stringTable"]
+    service = next(item for item in attrs if strings[item["keyStrindex"]] == "service.name")
+    service["keyStrindex"] = strings.index("app.go")
+    wrong_resource = write_json(temp / "candidate-stale-resource.json", changed)
+    for local in (correct, wrong_resource):
+        stored = ROOT / "fixtures" / local.name
+        if update:
+            stored.write_bytes(local.read_bytes())
+        assert json.loads(stored.read_text()) == json.loads(local.read_text()), f"refresh {stored.name}"
+    report("validate", wrong_resource)
+    result = report("verify", a, b, "--candidate", wrong_resource, code=1)
+    assert contains_code(result, "semantic_mismatch", "resource_profiles[1].resource.attributes")
+    done("historic resource-key rebinding positive and negative controls")
+
+    fewer = copy.deepcopy(good)
+    records(fewer).pop()
+    path = write_json(temp / "missing.json", fewer)
+    assert contains_code(report("verify", a, b, "--candidate", path, code=1), "missing_record", ".samples[1]")
+    more = copy.deepcopy(good)
+    records(more).append(copy.deepcopy(records(more)[0]))
+    path = write_json(temp / "duplicate.json", more)
+    assert contains_code(report("verify", a, b, "--candidate", path, code=1), "duplicate_record", ".samples[2]")
+    records(more)[2]["values"][0] = "123"
+    write_json(path, more)
+    assert contains_code(report("verify", a, b, "--candidate", path, code=1), "added_record", ".samples[2]")
+    distinct = copy.deepcopy(good)
+    records(distinct)[1]["values"][0] = "8"
+    path = write_json(temp / "distinct.json", distinct)
+    both = report("verify", path, "--candidate", correct, code=1)
+    assert contains_code(both, "duplicate_record", ".samples[1]")
+    assert contains_code(both, "missing_record", ".samples[1]")
+    done("missing, extra and duplicate sample occurrences are diagnosed individually")
+
+    reordered = copy.deepcopy(good)
+    dictionaries = reordered["dictionary"]
+    # Preserve sentinel zero; swap the two non-sentinel stack rows and every ref.
+    stacks = dictionaries["stackTable"]
+    stacks[1], stacks[2] = stacks[2], stacks[1]
+    for batch in range(2):
+        for row in records(reordered, batch):
+            row["stackIndex"] = 3 - row["stackIndex"]
+        reordered["resourceProfiles"][batch]["resource"]["attributes"].reverse()
+    reordered["resourceProfiles"].reverse()
+    path = write_json(temp / "equivalent-reordered.json", reordered)
+    report("verify", a, b, "--candidate", path)
+    reordered["resourceProfiles"].append({"schemaUrl": "https://example.com/empty"})
+    write_json(path, reordered)
+    assert contains_code(report("verify", a, b, "--candidate", path, code=1), "added_record", ".resource_profiles[2]")
+    report("verify", a, b, "--candidate", path, "--relaxed-groups")
+    done("dictionary renumbering and transport reorder pass; strict mode sees empty groups")
+
+    invalid = copy.deepcopy(good)
+    records(invalid)[0]["stackIndex"] = -1
+    records(invalid)[1]["attributeIndices"] = [1, 1]
+    invalid["dictionary"]["functionTable"][0] = {"nameStrindex": 2}
+    invalid["dictionary"]["locationTable"][1]["lines"][0]["functionIndex"] = 0
+    invalid["resourceProfiles"][0]["resource"]["attributes"][0]["key"] = "inline"
+    invalid["resourceProfiles"][1]["resource"]["entityRefs"] = [{"type": "service", "idKeys": ["missing"]}]
+    profile(invalid)["originalPayloadFormat"] = "pprof"
+    records(invalid)[0]["timestampsUnixNano"].append("2")
+    path = write_json(temp / "invalid.json", invalid)
+    diagnostics = report("validate", path, code=1)
+    for code, fragment in (
+        ("index_out_of_range", ".samples[0].stack_index"),
+        ("duplicate_attribute_key", ".samples[1].attribute_indices[1]"),
+        ("invalid_sentinel", ".function_table[0]"),
+        ("required_reference", ".lines[0].function_index"),
+        ("key_reference_conflict", ".resource.attributes[0]"),
+        ("unknown_entity_key", ".entity_refs[0].id_keys[0]"),
+        ("payload_pair_conflict", ".profiles[0]"),
+        ("sample_length_conflict", ".samples[0]"),
+    ):
+        assert contains_code(diagnostics, code, fragment), diagnostics
+    done("reference ranges, required zero, sentinels, duplicate keys and field conflicts")
+
+    entities = copy.deepcopy(good)
+    entities["resourceProfiles"][0]["resource"]["entityRefs"] = [
+        {"type": "service", "schemaUrl": "https://example.com/entity",
+         "idKeys": ["service.name"], "descriptionKeys": ["nested"]}
+    ]
+    profile(entities)["profileId"] = "AQIDBAUGBwgJCgsMDQ4PEA=="
+    entity = write_json(temp / "entities.json", entities)
+    entity_output = temp / "entity.pb"
+    report("merge", entity, "--output", entity_output, "--verify")
+    collector_entity = temp / "collector-entity.json"
+    collector_entity.write_text(run(go, "dump", entity_output))
+    assert "entityRefs" in collector_entity.read_text()
+    report("verify", entity_output, "--candidate", collector_entity)
+    done("entity references survive serialization and resolve resource attribute keys")
+
+    truncated = temp / "truncated.pb"
+    truncated.write_bytes(a.read_bytes()[:-1])
+    assert contains_code(report("validate", truncated, code=1), "truncated_protobuf")
+    unknown = temp / "unknown.pb"
+    unknown.write_bytes(a.read_bytes() + b"\x78\x01")
+    assert contains_code(report("validate", unknown, code=2), "unknown_field", "#15")
+    unknown_json = write_json(temp / "unknown.json", {"notInSchema": 1})
+    assert contains_code(report("validate", unknown_json, code=2), "unknown_field", "notInSchema")
+    unknown_json.write_text('{"resourceProfiles":[],"resource_profiles":[]}')
+    assert contains_code(report("validate", unknown_json, code=2), "duplicate_field")
+    done("truncated wire input, unknown fields and duplicate JSON aliases")
+
+    assert contains_code(report("validate", a, "--max-input-bytes", 1, code=1), "input_limit")
+    assert contains_code(report("validate", b, "--max-dictionary-entries", 7, code=1), "dictionary_limit")
+    capped = report("validate", path, "--max-diagnostics", 1, code=1)
+    assert len(capped["diagnostics"]) == 1 and capped["omitted_diagnostics"] >= 1
+    assert contains_code(report("validate", temp / "absent.pb", code=2), "file_io")
+    assert contains_code(report("merge", a, "--output", temp / "absent" / "x.pb", code=2), "file_io")
+    directory = temp / "directory.pb"
+    directory.mkdir()
+    assert contains_code(report("merge", a, "--output", directory, "--verify", code=2), "file_io")
+    assert directory.is_dir()
+    assert not list(temp.glob(".otelprof-*"))
+    done("byte, dictionary and diagnostic limits plus missing/unwritable paths")
+
+    sentinel = temp / "should-stay.pb"
+    sentinel.write_bytes(b"existing target")
+    limit = max(a.stat().st_size, b.stat().st_size)
+    declined = report("merge", a, b, "--verify", "--output", sentinel, "--max-input-bytes", limit, code=1)
+    assert contains_code(declined, "input_limit", "candidate")
+    assert declined["statistics"]["output_committed"] is False
+    assert sentinel.read_bytes() == b"existing target"
+    no_destination = temp / "should-not-exist.pb"
+    report("merge", a, b, "--verify", "--output", no_destination, "--max-input-bytes", limit, code=1)
+    assert not no_destination.exists() and not list(temp.glob(".otelprof-*"))
+    done("failed verification leaves the old destination intact and removes temporary files")
+
+    for iteration in range(3):
+        repeat = temp / f"repeat-{iteration}.pb"
+        report("merge", a, b, "--output", repeat, "--verify")
+        assert repeat.read_bytes() == merged.read_bytes()
+    done("three repeated merges produce byte-identical protobuf")
+
+    cpu = ROOT / "fixtures" / "cpu.pb"
+    raw_cpu = ROOT / "fixtures" / "cpu.pprof"
+    assert raw_cpu.read_bytes().startswith(b"\x1f\x8b")
+    fresh_cpu, fresh_raw = temp / "cpu.pb", temp / "cpu.pprof"
+    run(go, "capture", fresh_raw, fresh_cpu)
+    for index, path in enumerate((cpu, fresh_cpu)):
+        out = temp / f"cpu-{index}-roundtrip.pb"
+        result = report("merge", path, "--output", out, "--verify")
+        assert result["statistics"]["output"]["samples"] > 0
+        assert run(go, "snapshot", path) == run(go, "snapshot", out)
+        payload = profile(json.loads(run(go, "dump", out)))["originalPayload"]
+        assert base64.b64decode(payload) == (raw_cpu if index == 0 else fresh_raw).read_bytes()
+    done("stored and freshly generated Go runtime CPU pprof survive Go ↔ MoonBit")
+
+    check_boundaries(report, temp, a, b)
+    done("shared depth and size boundaries preserve valid, readable output")
+    check_pairing(report, temp, good)
+    done("stable Profile pairing preserves the verdict and attributes changes to the right ID")
+    check_report_stages(cli, report, temp, a, b)
+    done("machine-readable usage errors and report stages preserve merge commit semantics")
+
+    check_wire_variants(cli, go, report, temp, a)
+    done("packed, unpacked and mixed fields preserve order and match the Go oracle")
+    check_budgets(report, temp, a, b, merged, wrong_resource)
+    done("aggregate byte, sample and diagnostic budgets preserve output and verdicts")
+
+    print(f"{count} acceptance groups passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--interop", type=Path, required=True)
+    parser.add_argument("--update-fixtures", action="store_true")
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="otelprof-accept-") as temp:
+        accept(args.cli.resolve(), args.interop.resolve(), Path(temp), args.update_fixtures)

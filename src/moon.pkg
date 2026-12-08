@@ -1,0 +1,9 @@
+import {
+  "moonbit-community/opentelemetry/protocol/collector/profiles/v1development" @otlp,
+  "moonbitlang/protobuf" @pb,
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+}

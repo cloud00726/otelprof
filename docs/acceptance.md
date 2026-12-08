@@ -1,0 +1,162 @@
+# 项目验收记录
+
+早期版本保留其验收时的命令。整理后的复跑入口见 [项目结构与维护入口](architecture.md)。
+
+2026-12-07 在 macOS 27.2.1 arm64 上执行。MoonBit `moon 0.1.20261126 (ccd306a)`、`moonc v1.0.0-rc1+3c0520448`，Go 1.26.4，Apple Clang 21.0.0。协议为 [v1.10.0 固定请求](compatibility.md)。
+
+## 实际运行
+
+~~~sh
+scripts/check.sh
+moon info --target all src
+python3 scripts/benchmark.py \
+  --cli _build/bin/otelprof --interop _build/bin/otelprof-interop
+unzip -t _build/publish/cyz-otelprof-0.1.0.zip
+~~~
+
+| 检查 | 结果 |
+| --- | --- |
+| `moon fmt --check`、独立示例格式检查、`gofmt -l` | 通过 |
+| `moon check --target native`、`moon info --target all src` | 通过 |
+| `moon test --target native` | 5/5，含语义回读失败不提交目标文件的 CLI 测试 |
+| `moon test --target js src`、`--target wasm-gc src`、`--target wasm src` | 核心各 4/4 |
+| `moon build --target native --release`、`go build -mod=readonly -trimpath`、`go mod verify` | 通过，Go 输出 `all modules verified` |
+| `scripts/acceptance.py` | 16 组全部通过 |
+| README 命令 | 在新临时目录执行 inspect、validate、merge、verify，退出码均为 0。历史错绑候选的 validate 为 0，verify 为 1 |
+| `moon package`、ZIP 完整性检查、`scripts/consumer-check.sh` | 本地归档通过，独立模块从解包后的库输出 `independent consumer verified 2 samples` |
+
+## 端到端结果
+
+1. `inspect` 展开了 `parse → app` 两帧栈、样本属性、单位和链路。报告保留 `9007199254740993` 与纳秒时间戳原值。
+2. Go 生成的单批 Protobuf 经 MoonBit 解码和写回后，独立 Go 扩展快照一致。
+3. `parse` 和 `render` 分别保留原批次的函数、资源和作用域属性，公共映射、属性、链路与栈帧复用。四个样本均保留。
+4. Collector `Profiles.MergeTo` 与 MoonBit 合并结果经 Go 解码并分别展开后，和原始输入的合并快照一致。MoonBit 独立核验也接受 Go 合并产物。
+5. Protobuf 和 ProtoJSON 往返、自动与显式格式、独立验收报告通过。
+6. 一条样本改绑到另一条合法调用栈后，`validate` 返回 0。`verify` 返回 1，并指出 `function.name` 从 `parse` 变为 `render`。
+7. 历史资源键错绑和正确候选均可解码。错绑候选的 `verify` 返回 1，并定位第二批资源的属性。
+8. 少一条、多一条和重复一条同值样本均被发现。把一个不同样本替成重复样本时，同时报告遗漏和重复。
+9. 等价的字典重编号与组重排通过。新增空资源组时，严格核验失败，宽松核验通过。
+10. 非法索引、零项损坏、必需引用为零、重复属性键、inline/reference 冲突、资源实体引用错误、原始负载字段冲突和值时间数组长度冲突均按预期定位。
+11. 合法资源实体引用以及 Profile ID 实际写盘后可由 Collector 读取，其 OTLP/JSON 导出可由 MoonBit 核验。
+12. 截断 Protobuf、未知 Protobuf 和 JSON 字段、JSON 别名冲突按预期拒绝。
+13. 输入、字典、诊断上限以及读取缺失文件、写入缺少父目录或写到目录的情况产生预期退出码和诊断。
+14. 输出回读超限时，无论目标是否已存在，均不会提交临时文件。Native 测试另用结构合法、语义已变的候选验证该分支。
+15. 在固定顺序下重复执行三次，四份合并结果字节一致。
+16. 随附和现场生成的两份 Go runtime CPU 采样都通过 Go 双向检查，嵌入的原始 pprof 字节完整保留。
+
+## 规模实测
+
+同一台 arm64 macOS 主机向 OS 显示 12 个逻辑 CPU，使用 Native release CLI。每行在三个新进程中运行 `merge --verify --report`，包括读取、合并、写盘、回读和语义核验。耗时是进程墙钟时间中位数，峰值 RSS 是三个进程中的最大值，由 `wait4` 获取。输入为 Protobuf。合成项的重叠率以两个批次额外构造的函数、位置和栈条目为分母，基础样例的字典条目单独复用。
+
+| 数据 | 输入字节 | 样本 | 注入字典重叠率 | 耗时中位数 | 峰值 RSS | 输出字节 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 真实 Go CPU pprof | 4,374 | 27 | 单批 | 6.44 ms | 3.95 MiB | 4,776 |
+| 合成 1,000 | 27,726 | 1,000 | 90% | 17.57 ms | 7.33 MiB | 25,622 |
+| 合成 10,000 | 279,022 | 10,000 | 10% | 151.69 ms | 45.28 MiB | 278,077 |
+| 合成 40,000 | 1,126,224 | 40,000 | 90% | 563.99 ms | 150.61 MiB | 1,053,131 |
+
+## 交付范围与外部状态
+
+本地 Native CLI、源码包、独立消费示例和 GitHub Actions 配置已交付。`compact` 属于独立增强范围。此次端到端验收在 macOS arm64 完成，Linux 和 macOS 的远程工作流尚无运行记录。
+
+工作区没有 Git 仓库或项目远程地址，Mooncakes 发布账户归属尚未确认。`moon package` 报告缺少 `repository` 元数据并成功生成本地归档。远程 CI 执行和发布取决于实际仓库及其发布授权。
+
+ProtoJSON 和 Protobuf 的测试范围见 [兼容说明](compatibility.md)。CLI 对未打包的重复数字字段及未知协议字段返回兼容性诊断。
+
+## 0.1.1 正确性补丁验收
+
+2026-12-07 使用本文件开头所列工具链在 macOS arm64 复测。协议和 Go 互操作版本继续沿用 0.1.0 基线。
+
+~~~sh
+python3 scripts/acceptance.py --cli .local/otelprof-0.1.0 --interop _build/bin/otelprof-interop
+GOPROXY=off scripts/check.sh
+moon info --target all src
+unzip -t _build/publish/cyz-otelprof-0.1.1.zip
+scripts/consumer-check.sh _build/publish/cyz-otelprof-0.1.1.zip
+python3 scripts/benchmark.py --cli .local/otelprof-0.1.0 --interop _build/bin/otelprof-interop
+python3 scripts/benchmark.py --cli _build/bin/otelprof --interop _build/bin/otelprof-interop
+~~~
+
+第一条命令使用修改前留存的可执行文件，确认回归断言出现预期失败。独立运行三组新增检查时，0.1.0 在深度 65 的 JSON 返回了 0，在 Profile 重排用例中误报 ID 变化，在参数错误时没有输出 JSON。
+
+| 检查 | 0.1.1 结果 |
+| --- | --- |
+| 格式、Native 类型检查及 release 构建 | 通过 |
+| Native 测试 | 6/6，包含核验失败保留原目标和报告写入失败保留已提交产物 |
+| JS、Wasm GC、Wasm 核心测试 | 各 4/4 |
+| Go 依赖校验和双向互操作 | 通过，Collector 参考合并与独立 Go 快照对拍一致 |
+| CLI 验收 | 19/19，首版 16 组和新增的深度及字节边界、差异配对、报告状态三组均通过 |
+| `moon info --target all src` | 通过，公开库接口与 0.1.0 源码包一致 |
+| 源码包、ZIP 完整性及独立消费 | 通过，独立模块输出 `independent consumer verified 2 samples` |
+
+### 0.1.1 基准复测
+
+使用同机保存的 0.1.0 二进制及 0.1.1 release 二进制。各行每版运行三个新进程，统一带 `--report`；除注明普通合并的行外均带 `--verify`。耗时为中位数，RSS 为峰值最大值。0.1.0 列是本次重测，早先首版验收数据见上文。
+
+| 数据 | 输入字节 | 样本 | 耗时 0.1.0 → 0.1.1 | 峰值 RSS 0.1.0 → 0.1.1 | 输出字节 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 真实 Go CPU pprof | 4,374 | 27 | 6.80 → 6.47 ms | 3.94 → 3.95 MiB | 4,776 |
+| 合成 1,000 | 27,726 | 1,000 | 20.33 → 18.79 ms | 7.34 → 7.36 MiB | 25,622 |
+| 合成 10,000 | 279,022 | 10,000 | 161.72 → 160.89 ms | 45.30 → 45.33 MiB | 278,077 |
+| 合成 40,000 | 1,126,224 | 40,000 | 609.96 → 609.12 ms | 150.58 → 150.64 MiB | 1,053,131 |
+| 共享 96 帧，普通合并 | 46,542 | 2,000 | 15.12 → 17.96 ms | 7.23 → 7.84 MiB | 46,542 |
+| 共享 96 帧，带核验合并 | 46,542 | 2,000 | 646.44 → 646.06 ms | 198.25 → 198.28 MiB | 46,542 |
+
+普通合并的共享深栈用例增加 2.84 ms、0.61 MiB。该路径新增了对生成字节的同配置解码检查。带核验合并复用原有临时文件回读，带核验各组未观察到明显回退。
+
+本地源码包为 `_build/publish/cyz-otelprof-0.1.1.zip`。工作区仍无 Git 仓库或远程地址，`moon package` 提示缺少 `repository` 元数据，远程 CI 与 Mooncakes 发布仍待仓库及授权。
+
+## 0.2.0 性能与兼容验收
+
+2026-12-07 使用同一台 macOS arm64 主机及本文件所列工具链验收。`GOPROXY=off scripts/check.sh` 通过格式、类型、Native release 构建、全部 **21 组** CLI/Go 验收、本地打包与独立消费。Native 7/7，JS、Wasm GC、Wasm 核心各 5/5。
+
+- 三种线格式覆盖分段 packed、逐元素 unpacked、线序混合，以及有符号 64 位边界和 fixed64 时间戳。Google Go Protobuf 的标准解码与 Collector 语义快照一致，MoonBit 归一化输出也与同一快照对拍。
+- 总字节和样本预算拒绝保留原目标文件。独立 verify 计算候选输入，validate 逐文件执行。诊断字节上限不改变核验失败的退出码。未知 wire 字段仍返回兼容性错误。
+- 固定的 Collector pdata v1.71.0 直接解码多片 packed 时间戳时覆盖较早片段。复现实例使用标准 Go Protobuf 解码器拼接片段，再交 Collector 解析语义。MoonBit 对这三种输入自行解码。
+
+### 0.2.0 基准实测
+
+执行 `python3 scripts/benchmark.py --cli _build/bin/otelprof --interop _build/bin/otelprof-interop`。各行每版运行三个新进程。表内带核验运行包括提交前回读和报告写入，RSS 为最大值。0.1.1 对照采用本机上节数据。0.2.0 数据来自最终归档在独立目录重建的二进制。
+
+| 数据 | 输入字节 | 样本 | 耗时 0.1.1 → 0.2.0 | 峰值 RSS 0.1.1 → 0.2.0 | 输出字节 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 真实 Go CPU pprof | 4,374 | 27 | 6.47 → 5.29 ms | 3.95 → 3.58 MiB | 4,776 |
+| 合成 1,000 | 27,726 | 1,000 | 18.79 → 16.40 ms | 7.36 → 7.08 MiB | 25,622 |
+| 合成 10,000 | 279,022 | 10,000 | 160.89 → 133.83 ms | 45.33 → 39.64 MiB | 278,077 |
+| 合成 40,000 | 1,126,224 | 40,000 | 609.12 → 501.95 ms | 150.64 → 138.55 MiB | 1,053,131 |
+| 共享 96 帧，普通合并 | 46,542 | 2,000 | 17.96 → 17.29 ms | 7.84 → 7.69 MiB | 46,542 |
+| 共享 96 帧，带核验合并 | 46,542 | 2,000 | 646.06 → 25.11 ms | 198.28 → 10.36 MiB | 46,542 |
+
+0.2.0 源码归档通过 `unzip -t _build/publish/cyz-otelprof-0.2.0.zip` 和独立消费脚本。当前工作区没有远程发布地址，MoonBit 打包提示缺少 repository 元数据。
+
+## 0.3.0 字典压缩与发布验收
+
+2026-12-07 在同一 macOS arm64 主机完成。保留 0.2.0 的 21 组 CLI/Go 验收，新增独立发布检查。协议仍为 OTLP v1.10.0。
+
+| 检查 | 实测结果 |
+| --- | --- |
+| `scripts/check-schema.sh` | 固定源重生成结果与提交的 MoonBit schema 一致。临时重命名 proto 字段后差异检查返回 1 |
+| 压缩与 Go 解码 | 七张表各删除一个直接或传递不可达的条目，合成 Protobuf 从 767 字节缩到 674 字节。二次压缩逐字节一致，保留空资源、空作用域和两个重复样本，独立核验与 Go 快照均通过 |
+| 真采样 | 随附和新采集的 Go heap profile 均经 Collector 解码，嵌入的原始 pprof 字节一致。随附 heap 和 CPU 样例无可移除项，同格式压缩保留原始 9,816 和 4,374 字节 |
+| 逐字段变异 | 覆盖固定 schema 的全部 79 个可达字段。64 个结构合法的变异在 Protobuf 和 ProtoJSON 均被语义核验发现，另外 15 个由结构校验拒绝 |
+| 全量脚本 | Native 7/7，JS、Wasm GC、Wasm 各 5/5，CLI/Go 21/21，三个独立发布检查通过 |
+| 干净目录构建 | 解包源码到没有 `_build` 和 `.mooncakes` 的独立目录，使用新 Go 编译缓存与已有依赖下载缓存。重新执行 `scripts/check.sh`，构建、打包、ZIP 完整性和独立模块调用 `compact` 全部通过 |
+
+0.3.0 重新运行基准脚本。共享 96 帧、2,000 样本的带核验合并耗时 24.32 ms，峰值 RSS 10.33 MiB。40,000 样本为 482.81 ms、138.55 MiB，输出 1,053,131 字节。两者均低于 0.1.1 本机基线。
+
+~~~sh
+source .local/env
+GOPROXY=off scripts/check.sh
+moon info --target all src
+unzip -t _build/publish/cyz-otelprof-0.2.0.zip
+unzip -t _build/publish/cyz-otelprof-0.3.0.zip
+python3 scripts/benchmark.py --cli _build/bin/otelprof --interop _build/bin/otelprof-interop
+~~~
+
+发布验证针对本地归档。工作区没有 Git 仓库或远程地址，外部 CI 和 Mooncakes 发布仍待仓库及授权。
+
+## 赛事交付结构复验
+
+2026-12-07 整理 CLI 源文件、测试、基准和评审入口后复跑 `GOPROXY=off scripts/check.sh`。四个 MoonBit 后端测试、21 组 CLI/Go 验收、三个发布检查及独立下游消费均通过。
+
+`scripts/demo.sh _build/bin/otelprof` 展开了首帧 `parse`、合并并回读核验 4 条样本，并定位到错绑候选的资源属性键。演示压缩删除 1 条孤立字符串，净减 21 字节。`python3 -B benchmarks/run.py --cli _build/bin/otelprof --interop _build/bin/otelprof-interop --repetitions 1` 验证了迁移后的基准入口。单次运行仅用于检查入口，性能对照采用上节的三次运行结果。

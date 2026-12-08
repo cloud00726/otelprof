@@ -1,0 +1,108 @@
+# otelprof
+
+用于检查、校验、合并、独立核验和压缩 OTLP Profiles 导出文件的 MoonBit 库与 Native CLI。核验器从各文件自己的字典还原调用栈、属性、链路和采样数据，能发现索引仍然合法时的语义错绑。
+
+## 评审入口
+
+在项目根目录运行 `scripts/demo.sh`，即可体验调用栈检查、合并后回读核验、结构合法的错绑候选和字典压缩。
+
+[项目结构与维护入口](docs/architecture.md) · [赛事申报书](docs/contest/项目申报书.md) · [验收记录](docs/acceptance.md)
+
+## 构建与运行
+
+使用 MoonBit 2026-11-26 工具链或兼容版本和 Native C 编译器。编译器可从 [MoonBit 官方安装页](https://www.moonbitlang.com/download) 安装，首次构建需要从 Mooncakes 取得依赖。协议范围见 [兼容说明](docs/compatibility.md)。
+
+~~~sh
+moon version --all
+moon update
+moon build --target native --release
+mkdir -p _build/bin
+install -m 755 _build/native/release/build/cmd/main/main.exe _build/bin/otelprof
+export PATH="$PWD/_build/bin:$PATH"
+~~~
+
+~~~sh
+otelprof inspect fixtures/a.pb --json
+otelprof inspect fixtures/a.pb --sample 0/0/0/0
+otelprof validate fixtures/a.pb fixtures/b.pb --report validation.json
+otelprof merge fixtures/a.pb fixtures/b.pb --output merged.pb --verify --report merge.json
+otelprof verify fixtures/a.pb fixtures/b.pb --candidate merged.pb --report verify.json
+otelprof compact merged.pb --output compact.pb --report compact.json
+~~~
+
+- `--sample RESOURCE/SCOPE/PROFILE/SAMPLE` 的四个坐标从零开始。合并报告中的 `output_resource_start` 加上原始资源坐标即可定位对应输出记录，作用域、Profile 和样本坐标可直接沿用。
+- 输入自动识别 `.pb`、`.protobuf`、`.json`，其他扩展名按内容判断。`--format pb|json` 指定所有源文件的格式，`--candidate-format pb|json` 单独指定候选格式。混合输入可使用默认的 `auto`。
+- `--output-format pb|json` 可覆盖后缀选择。输出路径以 `.json` 结尾时默认生成 ProtoJSON，其他后缀默认生成 Protobuf。
+- `verify` 默认保留资源、作用域和 Profile 分组的出现次数，允许同层重排。`--relaxed-groups` 比较带资源及作用域上下文的 Profile 多重集合，允许重新分组并忽略空资源和空作用域。
+- `--max-input-bytes` 默认每个文件 64 MiB。自 0.1.1 起，该上限也适用于普通合并和带核验合并的产物。输出超限会在提交前返回 `input_limit` 和退出码 `1`。`--max-dictionary-entries` 默认每份字典各表合计 1,000,000 项，字典上限也检查合并输出。`--max-diagnostics` 默认每份报告保留 200 条。三个选项接受正整数。
+- `merge` 和 `verify` 按命令累计输入，`--max-total-input-bytes` 默认 256 MiB，`--max-samples` 默认 1,000,000 条样本记录。独立 `verify` 把候选算入总限额，`merge --verify` 的自生成候选仍按单文件输出上限检查。`validate` 逐文件完成检查，使用单文件上限。
+- `--max-diagnostic-bytes` 默认 1 MiB，按保留诊断对象各自的压缩 JSON UTF-8 字节数合计，报告说明字段及 JSON 缩进不计入。超限诊断记入 `omitted_diagnostics`，退出码仍反映操作结果。
+- `merge` 在提交前检查生成字节能否以同一格式和限额解码。`merge --verify` 在目标同目录写入独占临时文件，关闭后重新读回并执行独立语义核验，再原子替换输出路径。
+
+## 字典压缩
+
+`compact INPUT --output FILE` 从资源、作用域、Profile 和样本出发，保留直接及传递可达的字典项，按原顺序重编号。它保留七张字典的零项、所有分组和每条重复样本。支持 Protobuf 与 ProtoJSON 间的格式转换。输入和输出格式相同且没有孤立项时，保留逐字节相同的输入。每次压缩都在原子提交前回读实际输出，再与原输入做严格语义核验。
+
+报告的 `statistics.dictionary_removed` 提供每张表的删除条数。`input_bytes`、`output_bytes` 和 `saved_bytes` 记录实际输入、输出和差值。格式转换或重新编码时，`saved_bytes` 可能为负值。
+
+## 退出码与报告
+
+| 退出码 | 含义 | 诊断示例 |
+| --- | --- | --- |
+| 0 | 操作成功，可能有字典警告 | `orphan_dictionary_item`、`duplicate_dictionary_item` |
+| 1 | 结构不合法或语义不等价 | `index_out_of_range`、`invalid_sentinel`、`semantic_mismatch`、`missing_record`、`duplicate_record` |
+| 2 | 参数、文件 I/O 或格式兼容性失败 | `file_io`、`unknown_field` |
+
+`--json` 将报告写到标准输出，`--report FILE` 将相同结构保存为文件，两者可同时使用。诊断文本写到标准错误。报告版本为 `1`，记录协议基线、操作、状态、输入和候选或输出文件、统计及诊断。64 位整数以十进制字符串表示。结构诊断指向源字段，语义诊断还会标出可配对的源和候选位置及展开值。
+
+0.1.1 报告新增可选的 `stages` 对象。每个状态描述本次调用。
+
+| 字段 | 取值 |
+| --- | --- |
+| `verification` | `not_requested`、`skipped`、`passed`、`failed` |
+| `output` | `not_requested`、`skipped`、`committed`、`failed` |
+| `report` | `not_requested`、`skipped`、`written`、`failed` |
+
+参数错误仍返回 `2`，带 `--json` 时 stdout 也会输出报告，且解析失败不会创建报告文件。报告目标预检失败时跳过操作。若报告在产物提交后才写入失败，命令仍返回 `2`，stdout JSON 会保留 `output=committed`，并给出 `report=failed`。
+
+下面的候选将第二批资源属性绑到另一条合法的字符串引用，`validate` 成功，`verify` 返回 `1`。
+
+~~~sh
+otelprof validate fixtures/candidate-stale-resource.json
+otelprof verify fixtures/a.pb fixtures/b.pb \
+  --candidate fixtures/candidate-stale-resource.json --json
+~~~
+
+## 嵌入 MoonBit
+
+下游模块声明依赖 `cyz/otelprof@0.3.0`，包中使用 `import { "cyz/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码并核验。
+
+~~~moonbit
+let a = @profiles.decode(bytes_a, Protobuf)
+let b = @profiles.decode(bytes_b, ProtoJson)
+let merged = @profiles.merge([a, b])
+guard merged.request is Some(request) else {
+  // merged.validation.diagnostics reports the failing input paths.
+  abort("invalid profiles")
+}
+let compacted = @profiles.compact(request)
+let body = @profiles.encode(compacted.request.unwrap(), Protobuf)
+let candidate = @profiles.decode(body, Protobuf)
+let verified = @profiles.verify_merge([a, b], candidate)
+~~~
+
+核心以 `Bytes`、`Export` 和 `Limits` 为输入。`decode` 检查输入大小及编解码兼容性。`validate` 返回可收集的结构诊断，其他三个入口也执行结构检查。
+
+## 复现验收
+
+需要 Go 1.26.4 和 Python 3。运行以下命令会执行格式、类型、核心测试、Native 编译、Go 互操作、CLI 回归、固定 schema 重生成、逐字段变异、真实采样、打包及独立消费检查。
+
+~~~sh
+scripts/check.sh
+python3 benchmarks/run.py \
+  --cli _build/bin/otelprof --interop _build/bin/otelprof-interop
+~~~
+
+实际结果及测量条件见 [验收记录](docs/acceptance.md)。Go 样例生成器和采样转换器在 [interop/go](interop/go)，样例来源及再生成命令在 [fixtures](fixtures/README.md)。
+
+许可证为 [Apache-2.0](LICENSE)。上游来源见 [第三方说明](docs/third-party.md)。

@@ -1,0 +1,341 @@
+{
+  "resourceProfiles": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "value": {
+              "stringValueStrindex": 9
+            },
+            "keyStrindex": 8
+          },
+          {
+            "value": {
+              "arrayValue": {
+                "values": [
+                  {
+                    "kvlistValue": {
+                      "values": [
+                        {
+                          "value": {
+                            "stringValueStrindex": 1
+                          },
+                          "keyStrindex": 11
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "stringValueStrindex": 12
+                  }
+                ]
+              }
+            },
+            "keyStrindex": 10
+          }
+        ]
+      },
+      "scopeProfiles": [
+        {
+          "scope": {
+            "name": "otelprof-test",
+            "version": "1",
+            "attributes": [
+              {
+                "value": {
+                  "stringValueStrindex": 14
+                },
+                "keyStrindex": 13
+              },
+              {
+                "value": {
+                  "bytesValue": "AID/XA=="
+                },
+                "keyStrindex": 15
+              }
+            ]
+          },
+          "profiles": [
+            {
+              "sampleType": {
+                "typeStrindex": 2,
+                "unitStrindex": 3
+              },
+              "samples": [
+                {
+                  "stackIndex": 1,
+                  "attributeIndices": [
+                    1
+                  ],
+                  "linkIndex": 1,
+                  "values": [
+                    "9007199254740993"
+                  ],
+                  "timestampsUnixNano": [
+                    "1800000000000000001"
+                  ]
+                },
+                {
+                  "stackIndex": 1,
+                  "attributeIndices": [
+                    1
+                  ],
+                  "linkIndex": 1,
+                  "values": [
+                    "9007199254740993"
+                  ],
+                  "timestampsUnixNano": [
+                    "1800000000000000001"
+                  ]
+                }
+              ],
+              "timeUnixNano": "1800000000000000000",
+              "durationNano": "100",
+              "periodType": {
+                "typeStrindex": 2,
+                "unitStrindex": 3
+              },
+              "period": "10",
+              "attributeIndices": [
+                1
+              ]
+            }
+          ],
+          "schemaUrl": "https://example.com/scope"
+        }
+      ],
+      "schemaUrl": "https://example.com/resource"
+    },
+    {
+      "resource": {
+        "attributes": [
+          {
+            "value": {
+              "stringValueStrindex": 17
+            },
+            "keyStrindex": 4
+          },
+          {
+            "value": {
+              "arrayValue": {
+                "values": [
+                  {
+                    "kvlistValue": {
+                      "values": [
+                        {
+                          "value": {
+                            "stringValueStrindex": 16
+                          },
+                          "keyStrindex": 11
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "stringValueStrindex": 12
+                  }
+                ]
+              }
+            },
+            "keyStrindex": 10
+          }
+        ]
+      },
+      "scopeProfiles": [
+        {
+          "scope": {
+            "name": "otelprof-test",
+            "version": "1",
+            "attributes": [
+              {
+                "value": {
+                  "stringValueStrindex": 18
+                },
+                "keyStrindex": 13
+              },
+              {
+                "value": {
+                  "bytesValue": "AID/XA=="
+                },
+                "keyStrindex": 15
+              }
+            ]
+          },
+          "profiles": [
+            {
+              "sampleType": {
+                "typeStrindex": 2,
+                "unitStrindex": 3
+              },
+              "samples": [
+                {
+                  "stackIndex": 2,
+                  "attributeIndices": [
+                    1
+                  ],
+                  "linkIndex": 1,
+                  "values": [
+                    "9007199254740993"
+                  ],
+                  "timestampsUnixNano": [
+                    "1800000000000000001"
+                  ]
+                },
+                {
+                  "stackIndex": 2,
+                  "attributeIndices": [
+                    1
+                  ],
+                  "linkIndex": 1,
+                  "values": [
+                    "9007199254740993"
+                  ],
+                  "timestampsUnixNano": [
+                    "1800000000000000001"
+                  ]
+                }
+              ],
+              "timeUnixNano": "1800000000000000000",
+              "durationNano": "100",
+              "periodType": {
+                "typeStrindex": 2,
+                "unitStrindex": 3
+              },
+              "period": "10",
+              "attributeIndices": [
+                1
+              ]
+            }
+          ],
+          "schemaUrl": "https://example.com/scope"
+        }
+      ],
+      "schemaUrl": "https://example.com/resource"
+    }
+  ],
+  "dictionary": {
+    "stringTable": [
+      "",
+      "parse",
+      "cpu",
+      "nanoseconds",
+      "app.go",
+      "app",
+      "sample.kind",
+      "count",
+      "service.name",
+      "svc-parse",
+      "nested",
+      "route",
+      "tail",
+      "scope.key",
+      "scope-parse",
+      "scope.bytes",
+      "render",
+      "svc-render",
+      "scope-render"
+    ],
+    "attributeTable": [
+      {},
+      {
+        "keyStrindex": 6,
+        "value": {
+          "stringValue": "work"
+        },
+        "unitStrindex": 7
+      }
+    ],
+    "mappingTable": [
+      {},
+      {
+        "memoryStart": "4096",
+        "memoryLimit": "8192",
+        "filenameStrindex": 5,
+        "attributeIndices": [
+          1
+        ]
+      }
+    ],
+    "functionTable": [
+      {},
+      {
+        "nameStrindex": 1,
+        "systemNameStrindex": 1,
+        "filenameStrindex": 4,
+        "startLine": "12"
+      },
+      {
+        "nameStrindex": 5,
+        "filenameStrindex": 4
+      },
+      {
+        "nameStrindex": 16,
+        "systemNameStrindex": 16,
+        "filenameStrindex": 4,
+        "startLine": "12"
+      }
+    ],
+    "linkTable": [
+      {},
+      {
+        "traceId": "AQIDBAAAAAAAAAAAAAAAAA==",
+        "spanId": "BQYHCAAAAAA="
+      }
+    ],
+    "locationTable": [
+      {},
+      {
+        "mappingIndex": 1,
+        "address": "4100",
+        "lines": [
+          {
+            "functionIndex": 1,
+            "line": "15",
+            "column": "2"
+          }
+        ],
+        "attributeIndices": [
+          1
+        ]
+      },
+      {
+        "mappingIndex": 1,
+        "address": "4200",
+        "lines": [
+          {
+            "functionIndex": 2
+          }
+        ]
+      },
+      {
+        "mappingIndex": 1,
+        "address": "4100",
+        "lines": [
+          {
+            "functionIndex": 3,
+            "line": "15",
+            "column": "2"
+          }
+        ],
+        "attributeIndices": [
+          1
+        ]
+      }
+    ],
+    "stackTable": [
+      {},
+      {
+        "locationIndices": [
+          1,
+          2
+        ]
+      },
+      {
+        "locationIndices": [
+          3,
+          2
+        ]
+      }
+    ]
+  }
+}

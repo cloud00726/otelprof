@@ -1,0 +1,466 @@
+///|
+priv struct Record {
+  kind : String
+  path : String
+  values : Json
+  detail : () -> Json
+  key : Int32
+  children : Array[Record]
+}
+
+///|
+#derive(Hash, Eq)
+priv struct RecordKey {
+  kind : String
+  values : String
+  children : Array[Int32]
+}
+
+///|
+// Intern recursively resolved records across inputs and candidate. Child IDs
+// encode the multiset without concatenating whole subtrees into every ancestor.
+fn Record::new(
+  kind : String,
+  path : String,
+  values : Json,
+  detail : () -> Json,
+  children : Array[Record],
+  pool : Map[RecordKey, Int32],
+) -> Record {
+  let keys = children.map(record => record.key)
+  keys.sort()
+  let identity : RecordKey = {
+    kind,
+    values: values.stringify(),
+    children: keys,
+  }
+  let key = match pool.get(identity) {
+    Some(existing) => existing
+    None => {
+      let id = pool.length()
+      pool[identity] = id
+      id
+    }
+  }
+  { kind, path, values, detail, key, children, }
+}
+
+///|
+fn profile_records(
+  scope : Json,
+  path : String,
+  semantic : Array[Array[Json]],
+  full_dictionary : () -> Array[Array[Json]],
+  pool : Map[RecordKey, Int32],
+) -> Array[Record] {
+  entries(object(scope), "profiles").mapi((i, profile) => {
+    let profile_path = "\{path}.profiles[\{i}]"
+    let samples = entries(object(profile), "samples").mapi((j, sample) => {
+      Record::new(
+        "sample",
+        "\{profile_path}.samples[\{j}]",
+        expand_message(sample, Sample, semantic),
+        () => expand_message(sample, Sample, full_dictionary()),
+        [],
+        pool,
+      )
+    })
+    Record::new(
+      "profile",
+      profile_path,
+      expand_message(profile, Profile, semantic, exclude="samples"),
+      () => {
+        expand_message(profile, Profile, full_dictionary(), exclude="samples")
+      },
+      samples,
+      pool,
+    )
+  })
+}
+
+///|
+fn records(
+  request : Export,
+  path : String,
+  strict : Bool,
+  semantic : Array[Array[Json]],
+  pool : Map[RecordKey, Int32],
+) -> Array[Record] {
+  let mut expanded = None
+  let full_dictionary = () => {
+    match expanded {
+      Some(dictionary) => dictionary
+      None => {
+        let full = expand_dictionary(dictionary(request))
+        expanded = Some(full)
+        full
+      }
+    }
+  }
+  let result : Array[Record] = []
+  for i, resource in entries(request.root, "resourceProfiles") {
+    let rp = "\{path}.resource_profiles[\{i}]"
+    let resource_values = expand_message(
+      resource,
+      ResourceProfiles,
+      semantic,
+      exclude="scope_profiles",
+    )
+    let resource_detail = () => {
+      expand_message(
+        resource,
+        ResourceProfiles,
+        full_dictionary(),
+        exclude="scope_profiles",
+      )
+    }
+    let scopes : Array[Record] = []
+    for j, scope in entries(object(resource), "scopeProfiles") {
+      let sp = "\{rp}.scope_profiles[\{j}]"
+      let scope_values = expand_message(
+        scope,
+        ScopeProfiles,
+        semantic,
+        exclude="profiles",
+      )
+      let scope_detail = () => {
+        expand_message(
+          scope,
+          ScopeProfiles,
+          full_dictionary(),
+          exclude="profiles",
+        )
+      }
+      let profiles = profile_records(scope, sp, semantic, full_dictionary, pool)
+      if strict {
+        scopes.push(
+          Record::new("scope", sp, scope_values, scope_detail, profiles, pool),
+        )
+      } else {
+        for profile in profiles {
+          let values = Json::object({
+            "resource": resource_values,
+            "scope": scope_values,
+            "profile": profile.values,
+          })
+          result.push(
+            Record::new(
+              "profile",
+              profile.path,
+              values,
+              () => {
+                Json::object({
+                  "resource": resource_detail(),
+                  "scope": scope_detail(),
+                  "profile": (profile.detail)(),
+                })
+              },
+              profile.children,
+              pool,
+            ),
+          )
+        }
+      }
+    }
+    if strict {
+      result.push(
+        Record::new(
+          "resource", rp, resource_values, resource_detail, scopes, pool,
+        ),
+      )
+    }
+  }
+  result
+}
+
+///|
+fn difference(
+  findings : Findings,
+  expected : Record,
+  actual : Record,
+  suffix : String,
+  left : Json,
+  right : Json,
+) -> Unit {
+  if left.stringify() == right.stringify() {
+    return
+  }
+  match (left, right) {
+    (Object(a), Object(b)) => {
+      let keys = a.keys().collect()
+      for name, _ in b {
+        if !a.contains(name) {
+          keys.push(name)
+        }
+      }
+      keys.sort()
+      for name in keys {
+        difference(
+          findings,
+          expected,
+          actual,
+          child(suffix, name),
+          a.get(name).unwrap_or(Json::null()),
+          b.get(name).unwrap_or(Json::null()),
+        )
+      }
+    }
+    (Array(a), Array(b)) if a.length() == b.length() =>
+      for i, value in a {
+        difference(findings, expected, actual, "\{suffix}[\{i}]", value, b[i])
+      }
+    _ =>
+      findings.add({
+        severity: "error",
+        code: "semantic_mismatch",
+        path: actual.path + suffix,
+        message: "resolved \{expected.kind} value changed",
+        source: Some(expected.path + suffix),
+        candidate: Some(actual.path + suffix),
+        expected: Some(left),
+        actual: Some(right),
+      })
+  }
+}
+
+///|
+fn[K : Hash + Eq] buckets(
+  items : Array[Record],
+  key : (Record) -> K?,
+) -> Map[K, Array[Int32]] {
+  let result : Map[K, Array[Int32]] = Map([])
+  for i = items.length() - 1; i >= 0; i = i - 1 {
+    if key(items[i]) is Some(value) {
+      match result.get(value) {
+        Some(indices) => indices.push(i)
+        None => result[value] = [i]
+      }
+    }
+  }
+  result
+}
+
+///|
+fn profile_identity(record : Record) -> String? {
+  if record.kind != "profile" {
+    return None
+  }
+  let values = object(record.values)
+  let metadata = match values.get("profile") {
+    Some(profile) => object(profile)
+    None => values
+  }
+  match metadata.get("profile_id") {
+    Some(String(id)) if id != "" => Some(id)
+    _ => None
+  }
+}
+
+///|
+fn child_identity(record : Record) -> Array[Int32]? {
+  if record.children.is_empty() {
+    return None
+  }
+  let keys = record.children.map(child_record => child_record.key)
+  keys.sort()
+  Some(keys)
+}
+
+///|
+fn sample_observations(record : Record) -> String? {
+  if record.kind != "sample" {
+    return None
+  }
+  let values = object(record.values)
+  Some(
+    Json::array([
+      values.get("values").unwrap_or(Json::null()),
+      values.get("timestamps_unix_nano").unwrap_or(Json::null()),
+    ]).stringify(),
+  )
+}
+
+///|
+fn sample_context(record : Record) -> String? {
+  if record.kind != "sample" {
+    return None
+  }
+  let values = object(record.values)
+  let context = ["stack", "link", "attributes", "timestamps_unix_nano"].map(name => {
+    values.get(name).unwrap_or(Json::null())
+  })
+  Some(Json::array(context).stringify())
+}
+
+///|
+fn[K : Hash + Eq] pair_unique(
+  findings : Findings,
+  expected : Array[Record],
+  actual : Array[Record],
+  key : (Record) -> K?,
+) -> (Array[Record], Array[Record]) {
+  if expected.is_empty() || actual.is_empty() {
+    return (expected, actual)
+  }
+  let source_keys = buckets(expected, key)
+  let candidate_keys = buckets(actual, key)
+  let used = Array::make(actual.length(), false)
+  let missing : Array[Record] = []
+  for source in expected {
+    if key(source) is Some(value) &&
+      source_keys.get(value) is Some([_]) &&
+      candidate_keys.get(value) is Some([i]) &&
+      profile_identity(source) == profile_identity(actual[i]) {
+      let candidate = actual[i]
+      used[i] = true
+      if source.values.stringify() != candidate.values.stringify() {
+        difference(
+          findings,
+          source,
+          candidate,
+          "",
+          (source.detail)(),
+          (candidate.detail)(),
+        )
+      }
+      compare_records(findings, source.children, candidate.children)
+    } else {
+      missing.push(source)
+    }
+  }
+  let extra : Array[Record] = []
+  for i, candidate in actual {
+    if !used[i] {
+      extra.push(candidate)
+    }
+  }
+  (missing, extra)
+}
+
+///|
+fn compare_records(
+  findings : Findings,
+  expected : Array[Record],
+  actual : Array[Record],
+) -> Unit {
+  let exact = buckets(actual, record => Some(record.key))
+  let used = Array::make(actual.length(), false)
+  let missing : Array[Record] = []
+  for record in expected {
+    match exact.get(record.key).bind(items => items.pop()) {
+      Some(i) => used[i] = true
+      None => missing.push(record)
+    }
+  }
+  if expected.length() == actual.length() && missing.is_empty() {
+    return
+  }
+  // The exact multiset decides the verdict. Pairing only explains differences.
+  findings.valid = false
+  let expected_keys = buckets(expected, record => Some(record.key))
+  let extra : Array[Record] = []
+  for i, record in actual {
+    if used[i] {
+      continue
+    }
+    if expected_keys.get(record.key) is Some(indices) {
+      findings.add({
+        severity: "error",
+        code: "duplicate_record",
+        path: record.path,
+        message: "extra occurrence of an expected \{record.kind}",
+        source: Some(expected[indices[0]].path),
+        candidate: Some(record.path),
+        expected: None,
+        actual: Some((record.detail)()),
+      })
+    } else {
+      extra.push(record)
+    }
+  }
+  // Count IDs before exact matches are removed. A repeated ID must not
+  // become a reliable anchor solely because one occurrence matched exactly.
+  let source_ids = buckets(expected, profile_identity)
+  let candidate_ids = buckets(actual, profile_identity)
+  let (missing, extra) = pair_unique(findings, missing, extra, record => {
+    if profile_identity(record) is Some(id) &&
+      source_ids.get(id) is Some([_]) &&
+      candidate_ids.get(id) is Some([_]) {
+      Some(id)
+    } else {
+      None
+    }
+  })
+  let (missing, extra) = pair_unique(findings, missing, extra, record => {
+    Some(record.values.stringify())
+  })
+  let (missing, extra) = pair_unique(findings, missing, extra, child_identity)
+  let (missing, extra) = pair_unique(
+    findings, missing, extra, sample_observations,
+  )
+  let (residual, extra) = pair_unique(findings, missing, extra, sample_context)
+  for record in residual {
+    findings.add({
+      severity: "error",
+      code: "missing_record",
+      path: record.path,
+      message: "missing \{record.kind} occurrence",
+      source: Some(record.path),
+      candidate: None,
+      expected: Some((record.detail)()),
+      actual: None,
+    })
+  }
+  for record in extra {
+    findings.add({
+      severity: "error",
+      code: "added_record",
+      path: record.path,
+      message: "unexpected \{record.kind} occurrence",
+      source: None,
+      candidate: Some(record.path),
+      expected: None,
+      actual: Some((record.detail)()),
+    })
+  }
+}
+
+///|
+/// Compare a candidate with independently expanded inputs as multisets. Strict grouping
+/// also preserves resource and scope container occurrences, including empty containers.
+pub fn verify_merge(
+  inputs : Array[Export],
+  candidate : Export,
+  strict_grouping~ : Bool = true,
+  limits~ : Limits = Limits::default(),
+  max_diagnostic_bytes~ : Int64 = 1048576L,
+) -> Validation {
+  let findings = Findings::new(limits, max_diagnostic_bytes~)
+  let dictionary_keys = dictionary_pool()
+  let projected = inputs.mapi((i, input) => {
+    check_request(input, limits, "input[\{i}]", findings, pool=dictionary_keys)
+  })
+  let candidate_projection = check_request(
+    candidate,
+    limits,
+    "candidate",
+    findings,
+    pool=dictionary_keys,
+  )
+  if !findings.valid {
+    return findings.result()
+  }
+  let expected : Array[Record] = []
+  let pool : Map[RecordKey, Int32] = Map([])
+  for i, input in inputs {
+    expected.push_iter(
+      records(input, "input[\{i}]", strict_grouping, projected[i], pool).iter(),
+    )
+  }
+  compare_records(
+    findings,
+    expected,
+    records(candidate, "candidate", strict_grouping, candidate_projection, pool),
+  )
+  findings.result()
+}

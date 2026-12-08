@@ -1,0 +1,6 @@
+import {
+  "cyz/otelprof/src" @profiles,
+  "moonbitlang/core/encoding/utf8",
+}
+
+pkgtype(kind: "executable")

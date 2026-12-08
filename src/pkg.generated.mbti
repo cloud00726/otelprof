@@ -1,0 +1,116 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "cyz/otelprof/src"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn compact(Export, limits? : Limits, max_diagnostic_bytes? : Int64) -> CompactResult
+
+pub fn decode(Bytes, Format, limits? : Limits, path? : String) -> Export raise ProfileError
+
+pub fn encode(Export, Format) -> Bytes raise ProfileError
+
+pub fn inspect(Export, sample? : SamplePath, limits? : Limits, path? : String) -> Inspection raise ProfileError
+
+pub fn merge(Array[Export], limits? : Limits, max_diagnostic_bytes? : Int64) -> MergeResult
+
+pub let protocol_baseline : String
+
+pub fn statistics(Export) -> Statistics
+
+pub fn validate(Export, limits? : Limits, path? : String) -> Validation
+
+pub fn verify_merge(Array[Export], Export, strict_grouping? : Bool, limits? : Limits, max_diagnostic_bytes? : Int64) -> Validation
+
+// Errors
+pub(all) suberror ProfileError {
+  Structural(Diagnostic)
+  FormatError(Diagnostic)
+}
+pub fn ProfileError::diagnostic(Self) -> Diagnostic
+
+// Types and methods
+#derive(@json.ToJson)
+pub(all) struct Batch {
+  source : Int32
+  output_resource_start : Int32
+  statistics : Statistics
+}
+
+pub(all) struct CompactResult {
+  request : Export?
+  validation : Validation
+  removed : Map[String, Int32]
+}
+
+#derive(@json.ToJson)
+pub(all) struct Diagnostic {
+  severity : String
+  code : String
+  path : String
+  message : String
+  source : String?
+  candidate : String?
+  expected : @json.Json?
+  actual : @json.Json?
+}
+
+type Export
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Format {
+  Protobuf
+  ProtoJson
+}
+
+#derive(@json.ToJson)
+pub(all) struct Inspection {
+  statistics : Statistics
+  validation : Validation
+  sample : @json.Json?
+}
+
+pub(all) struct Limits {
+  max_input_bytes : Int32
+  max_dictionary_entries : Int32
+  max_diagnostics : Int32
+}
+pub fn Limits::default() -> Self
+
+pub(all) struct MergeResult {
+  request : Export?
+  validation : Validation
+  batches : Array[Batch]
+  statistics : Statistics?
+}
+
+#derive(@json.ToJson)
+pub(all) struct SamplePath {
+  resource : Int32
+  scope : Int32
+  profile : Int32
+  sample : Int32
+}
+
+#derive(@json.ToJson)
+pub(all) struct Statistics {
+  resources : Int32
+  scopes : Int32
+  profiles : Int32
+  samples : Int32
+  dictionary : Map[String, Int32]
+}
+
+#derive(@json.ToJson)
+pub(all) struct Validation {
+  valid : Bool
+  diagnostics : Array[Diagnostic]
+  omitted_diagnostics : Int32
+}
+
+// Type aliases
+
+// Traits

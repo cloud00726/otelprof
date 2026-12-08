@@ -1,0 +1,8 @@
+.local/
+.mooncakes/
+_build/
+target/
+/docs/design/OTLP-Profiles-实施方案.md
+.DS_Store
+__pycache__/
+*.py[cod]

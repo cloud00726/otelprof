@@ -1,0 +1,215 @@
+///|
+pub let protocol_baseline : String = "opentelemetry-proto/v1.10.0 (profiles/v1development)"
+
+///|
+#derive(Eq, Debug)
+pub(all) enum Format {
+  Protobuf
+  ProtoJson
+}
+
+///|
+pub(all) struct Limits {
+  max_input_bytes : Int32
+  max_dictionary_entries : Int32
+  max_diagnostics : Int32
+}
+
+///|
+pub fn Limits::default() -> Limits {
+  {
+    max_input_bytes: 64 * 1024 * 1024,
+    max_dictionary_entries: 1000000,
+    max_diagnostics: 200,
+  }
+}
+
+///|
+#derive(ToJson)
+pub(all) struct Diagnostic {
+  severity : String
+  code : String
+  path : String
+  message : String
+  source : String?
+  candidate : String?
+  expected : Json?
+  actual : Json?
+}
+
+///|
+pub(all) suberror ProfileError {
+  Structural(Diagnostic)
+  FormatError(Diagnostic)
+}
+
+///|
+pub fn ProfileError::diagnostic(self : ProfileError) -> Diagnostic {
+  match self {
+    Structural(d) | FormatError(d) => d
+  }
+}
+
+///|
+fn diagnostic(
+  severity : String,
+  code : String,
+  path : String,
+  message : String,
+) -> Diagnostic {
+  {
+    severity,
+    code,
+    path,
+    message,
+    source: None,
+    candidate: None,
+    expected: None,
+    actual: None,
+  }
+}
+
+///|
+fn incompatible(code : String, path : String, message : String) -> ProfileError {
+  FormatError(diagnostic("error", code, path, message))
+}
+
+///|
+fn invalid(code : String, path : String, message : String) -> ProfileError {
+  Structural(diagnostic("error", code, path, message))
+}
+
+///|
+struct Export {
+  root : Map[String, Json]
+}
+
+///|
+#derive(ToJson)
+pub(all) struct Validation {
+  valid : Bool
+  diagnostics : Array[Diagnostic]
+  omitted_diagnostics : Int32
+}
+
+///|
+priv struct Findings {
+  items : Array[Diagnostic]
+  limit : Int32
+  byte_limit : Int64
+  sizes : Array[Int64]
+  mut used : Int64
+  mut valid : Bool
+  mut omitted : Int32
+}
+
+///|
+fn Findings::new(
+  limits : Limits,
+  max_diagnostic_bytes~ : Int64 = 1048576L,
+) -> Findings {
+  {
+    items: [],
+    limit: limits.max_diagnostics.max(1),
+    byte_limit: max_diagnostic_bytes.max(0L),
+    sizes: [],
+    used: 0L,
+    valid: true,
+    omitted: 0,
+  }
+}
+
+///|
+fn Findings::add(self : Findings, item : Diagnostic) -> Unit {
+  let error = item.severity == "error"
+  if error {
+    self.valid = false
+  }
+  let warning = if error {
+    self.items.search_by(existing => existing.severity == "warning")
+  } else {
+    None
+  }
+  if self.items.length() >= self.limit && warning is None {
+    self.omitted += 1
+    return
+  }
+  let size = @utf8.encode(Json(item).stringify()).length().to_int64()
+  if warning is Some(i) &&
+    (self.items.length() >= self.limit || size > self.byte_limit - self.used) &&
+    size <= self.byte_limit - self.used + self.sizes[i] {
+    let _ = self.items.remove(i)
+    self.used -= self.sizes.remove(i)
+    self.omitted += 1
+  }
+  if self.items.length() < self.limit && size <= self.byte_limit - self.used {
+    self.items.push(item)
+    self.sizes.push(size)
+    self.used += size
+  } else {
+    self.omitted += 1
+  }
+}
+
+///|
+fn Findings::error(
+  self : Findings,
+  code : String,
+  path : String,
+  message : String,
+) -> Unit {
+  self.add(diagnostic("error", code, path, message))
+}
+
+///|
+fn Findings::warning(
+  self : Findings,
+  code : String,
+  path : String,
+  message : String,
+) -> Unit {
+  self.add(diagnostic("warning", code, path, message))
+}
+
+///|
+fn Findings::result(self : Findings) -> Validation {
+  {
+    valid: self.valid,
+    diagnostics: self.items,
+    omitted_diagnostics: self.omitted,
+  }
+}
+
+///|
+fn child(path : String, name : String) -> String {
+  "\{path}.\{name}"
+}
+
+///|
+fn object(json : Json) -> Map[String, Json] {
+  guard json is Object(obj) else { return Map([]) }
+  obj
+}
+
+///|
+fn array(json : Json) -> Array[Json] {
+  guard json is Array(items) else { return [] }
+  items
+}
+
+///|
+fn entries(obj : Map[String, Json], name : String) -> Array[Json] {
+  array(obj.get(name).unwrap_or(Json::null()))
+}
+
+///|
+fn index(obj : Map[String, Json], name : String) -> Int32 {
+  guard obj.get(name) is Some(Number(number, ..)) else { return 0 }
+  number.to_int()
+}
+
+///|
+fn string_value(obj : Map[String, Json], name : String) -> String {
+  guard obj.get(name) is Some(String(value)) else { return "" }
+  value
+}
