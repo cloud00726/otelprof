@@ -25,6 +25,20 @@ fn Report::new(operation : String, options? : Options) -> Report {
   let max_diagnostic_bytes = options
     .map(parsed => parsed.max_diagnostic_bytes)
     .unwrap_or(1048576L)
+  let statistics : Map[String, Json] = if operation == "diff" {
+    {
+      "complete": Json(false),
+      "grouping": Json(
+        if options.map(parsed => parsed.strict).unwrap_or(true) {
+          "strict"
+        } else {
+          "relaxed"
+        },
+      ),
+    }
+  } else {
+    Map([])
+  }
   {
     operation,
     inputs: options.map(parsed => parsed.inputs).unwrap_or([]),
@@ -47,7 +61,7 @@ fn Report::new(operation : String, options? : Options) -> Report {
       "not_requested"
     },
     findings: @profiles.Findings::new(limits~, max_diagnostic_bytes~),
-    statistics: Map([]),
+    statistics,
   }
 }
 
@@ -177,5 +191,33 @@ async fn print_diagnostics(report : Report) -> Unit {
     @stdio.stderr.write(
       "\{validation.omitted_diagnostics} additional diagnostics omitted\n",
     )
+  }
+}
+
+///|
+fn int_of(stats : Map[String, Json], name : String) -> Int32 {
+  guard stats.get(name) is Some(Number(n, ..)) else { return 0 }
+  n.to_int()
+}
+
+///|
+/// Diff text output for terminals and CI logs: verdict and full counts first,
+/// specific differences follow on stderr via print_diagnostics.
+fn Report::diff_summary(self : Report) -> String {
+  match self.statistics.get("complete") {
+    Some(False) => "diff comparison incomplete\n"
+    Some(True) => {
+      if self.statistics.get("equal") is Some(True) {
+        return "diff equal\n"
+      }
+      let omitted = self.findings.result().omitted_diagnostics
+      let tail = if omitted > 0 {
+        " (\{omitted} diagnostics omitted)"
+      } else {
+        ""
+      }
+      "diff not equal: added \{int_of(self.statistics, "added")}, removed \{int_of(self.statistics, "removed")}, changed \{int_of(self.statistics, "changed")}\{tail}\n"
+    }
+    _ => ""
   }
 }

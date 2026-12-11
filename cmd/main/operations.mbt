@@ -13,7 +13,8 @@ async fn load_input(
   budget : InputBudget,
 ) -> (@profiles.Export, @profiles.Statistics, (Bytes, @profiles.Format)?) {
   let limit_totals = options.operation == "merge" ||
-    options.operation == "verify"
+    options.operation == "verify" ||
+    options.operation == "diff"
   let remaining = if limit_totals {
     options.max_total_input_bytes - budget.bytes
   } else {
@@ -55,12 +56,22 @@ async fn execute(options : Options, report : Report) -> Unit {
   let mut compact_source : (Bytes, @profiles.Format)? = None
   report.statistics["inputs"] = Json::array(input_stats)
   for i, path in options.inputs {
+    let label = if options.operation == "diff" {
+      if i == 0 {
+        "before"
+      } else {
+        "after"
+      }
+    } else {
+      "input[\{i}]"
+    }
+    let explicit = if options.operation == "diff" && i == 1 {
+      options.candidate_format
+    } else {
+      options.format
+    }
     let (request, stats, original) = load_input(
-      options,
-      path,
-      options.format,
-      "input[\{i}]",
-      budget,
+      options, path, explicit, label, budget,
     ) catch {
       @profiles.Structural({ code: "total_input_limit" | "sample_limit", .. }) as error => {
         report.error(error)
@@ -132,6 +143,7 @@ async fn execute(options : Options, report : Report) -> Unit {
       let result = @profiles.diff(
         inputs[0],
         inputs[1],
+        strict_grouping=options.strict,
         limits=options.limits,
         max_diagnostic_bytes=options.max_diagnostic_bytes,
       )
@@ -140,10 +152,13 @@ async fn execute(options : Options, report : Report) -> Unit {
         diagnostics: result.diagnostics,
         omitted_diagnostics: result.omitted_diagnostics,
       })
-      report.statistics["equal"] = Json(result.equal)
-      report.statistics["added"] = Json(result.added)
-      report.statistics["removed"] = Json(result.removed)
-      report.statistics["changed"] = Json(result.changed)
+      report.statistics["complete"] = Json(result.complete)
+      if result.complete {
+        report.statistics["equal"] = Json(result.equal)
+        report.statistics["added"] = Json(result.added)
+        report.statistics["removed"] = Json(result.removed)
+        report.statistics["changed"] = Json(result.changed)
+      }
       if result.equal {
         report.verification_stage = "passed"
       }

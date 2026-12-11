@@ -5,13 +5,13 @@
 | OTLP | `opentelemetry-proto v1.10.0`，提交 `ca839c51f706f5d53bfb46f06c3e90c3af3a52c6` |
 | 请求 | `opentelemetry.proto.collector.profiles.v1development.ExportProfilesServiceRequest` |
 | MoonBit | `moon 0.1.20261126 (ccd306a)`，`moonc v1.0.0-rc1+3c0520448`，`moonrun 0.1.20261126 (ccd306a)` |
-| MoonBit 依赖 | `moonbit-community/opentelemetry@0.1.8`，`moonbitlang/protobuf@0.1.3`，`moonbitlang/async@0.22.10` |
+| MoonBit 依赖 | `moonbit-community/opentelemetry@0.2.0`，`moonbitlang/protobuf@0.2.0`，`moonbitlang/async@0.22.11` |
 | Go | `go1.26.4 darwin/arm64`，`go.opentelemetry.io/collector/pdata/pprofile v0.165.0`，`pdata v1.71.0` |
 | 采样器 | Go `runtime/pprof`，解析器 `github.com/google/pprof v0.0.0-20261202234627-4b15199a2382` |
 
 Collector 的 `ProtoMarshaler` 和 `ProtoUnmarshaler` 使用 `ProfilesData`。固定协议中它与导出请求都用字段 `1` 存放 `resource_profiles`，字段 `2` 存放 `dictionary`，两套编解码器已对这两个字段互操作。Go 参考合并以第一份解码后的批次为目标，再对后续源调用 `Profiles.MergeTo`，使目标含有规范要求的七个零项。Go 比对工具从 Collector 重新解码得到的 JSON 独立展开引用。
 
-[固定版本 proto](https://github.com/open-telemetry/opentelemetry-proto/tree/ca839c51f706f5d53bfb46f06c3e90c3af3a52c6/opentelemetry/proto) · [MoonBit 编解码包](https://mooncakes.io/docs/moonbit-community/opentelemetry%400.1.8) · [Collector Profiles API](https://pkg.go.dev/go.opentelemetry.io/collector/pdata/pprofile@v0.165.0)
+[固定版本 proto](https://github.com/open-telemetry/opentelemetry-proto/tree/ca839c51f706f5d53bfb46f06c3e90c3af3a52c6/opentelemetry/proto) · [MoonBit 编解码包](https://mooncakes.io/docs/moonbit-community/opentelemetry%400.2.0) · [Collector Profiles API](https://pkg.go.dev/go.opentelemetry.io/collector/pdata/pprofile@v0.165.0)
 
 ## 字段与引用
 
@@ -65,3 +65,12 @@ moon fmt src
 `compact` 从原始导出分组遍历直接和传递字典引用。在各表内稳定保留哨兵和可达项，重编号后保留原始资源、作用域、Profile、样本出现顺序及重复计数。空请求和没有孤立项的请求可直接返回原值。库返回每张表的删除量，CLI 在格式相同且没有孤立项时沿用输入字节。无论是否改写字典，CLI 都使用严格独立核验器回读实际落盘的字节并核验后提交。
 
 固定协议所需的四个上游 proto 文件位于 [third_party/opentelemetry-proto](../third_party/opentelemetry-proto)，与基线提交同步。运行 `scripts/check-schema.sh` 重新生成、格式化并核对 `src/schema.mbt`。发布检查从相同基线枚举所有可达字段，并对覆盖用例逐一变异。
+
+## 0.4.0 diff
+
+`diff` 与 `verify` 共用同一条语义展开、共享字典和记录配对路径，对同一对有效输入和同一分组模式给出相同等价判定。`verify` 的公开接口与报告行为不变，验证路径不承担 diff 才需要的计数分配。
+
+- 计数在比较过程中累计，与诊断保留限额无关。added/removed 按比较层级中新增或缺失的记录出现次数统计：候选额外出现的重复记录计入 added，来源多出而候选缺失的重复记录计入 removed。changed 按可靠配对后发生语义变化的记录计数，同一记录多个字段变化计一次并产生多条字段诊断；父分组与子记录因各自字段变化分别归属，不重复累计。新增或删除整个组时按该组一处计算：例如候选多出整个资源组，added 计 `1`，其作用域、Profile 和样本不另行计数。
+- 完成保证：结构合法且比较完成时，`equal=true` 当且仅当三项计数全为 `0`；`equal=false` 时至少一项大于 `0`。交换 BEFORE 与 AFTER，added 与 removed 互换；身份明确的成对修改中 changed 保持一致。无可靠身份的等量替换按删除与新增归因，不人为构造"修改"。
+- 无法解码、结构非法或超出资源预算时比较未完成，报告以 `statistics.complete=false` 标记，此时不输出有确定含义的 `equal` 与计数。`--max-samples` 与 `--max-total-input-bytes` 共同约束 BEFORE 与 AFTER（同一路径出现两次按两个逻辑输入计算），同时分别受单文件上限约束。
+- CLI 的 `--candidate-format` 在 diff 中作用于 AFTER，`--format` 作用于 BEFORE；`--relaxed-groups` 语义与 verify 一致。

@@ -160,3 +160,7 @@ python3 scripts/benchmark.py --cli _build/bin/otelprof --interop _build/bin/otel
 2026-12-07 整理 CLI 源文件、测试、基准和评审入口后复跑 `GOPROXY=off scripts/check.sh`。四个 MoonBit 后端测试、21 组 CLI/Go 验收、三个发布检查及独立下游消费均通过。
 
 `scripts/demo.sh _build/bin/otelprof` 展开了首帧 `parse`、合并并回读核验 4 条样本，并定位到错绑候选的资源属性键。演示压缩删除 1 条孤立字符串，净减 21 字节。`python3 -B benchmarks/run.py --cli _build/bin/otelprof --interop _build/bin/otelprof-interop --repetitions 1` 验证了迁移后的基准入口。单次运行仅用于检查入口，性能对照采用上节的三次运行结果。
+
+## 0.4.0 语义 diff
+
+本机运行 `scripts/check.sh` 通过。Native 15/15，JS、Wasm GC 和 Wasm 各 12/12。22 组 CLI/Go 验收包括严格和宽松分组、跨格式、双输入预算、重复样本计数、诊断截断，以及同层 Profile 重排后的字段路径。独立发布检查覆盖七表压缩、真实堆采样和 79 个字段变异。消费检查从源码归档提取示例和库，在临时工作区通过公开接口验证两个样本。

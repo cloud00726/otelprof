@@ -76,6 +76,44 @@ def measure(cli, label, inputs, overlap, reps, temp, verify=True):
     }
 
 
+def run_diff_once(cli, before, after, extra, outfile):
+    command = [cli, "diff", before, after, "--json", *extra]
+    start = time.perf_counter()
+    with outfile.open("wb") as out:
+        with subprocess.Popen(command, stdout=out, stderr=subprocess.DEVNULL) as proc:
+            _, status, rusage = os.wait4(proc.pid, 0)
+            proc.returncode = os.waitstatus_to_exitcode(status)
+            elapsed = time.perf_counter() - start
+    if proc.returncode not in (0, 1):
+        raise RuntimeError(f"diff exited {proc.returncode}")
+    rss = rusage.ru_maxrss if sys.platform == "darwin" else rusage.ru_maxrss * 1024
+    doc = json.loads(outfile.read_text())
+    assert doc["statistics"]["complete"] is True
+    return elapsed, rss, doc
+
+
+def measure_diff(cli, label, before, after, extra, reps, temp):
+    outfile = temp / "diff-output.json"
+    rows = [run_diff_once(cli, before, after, extra, outfile) for _ in range(reps)]
+    doc = rows[0][2]
+    stats = doc["statistics"]
+    return {
+        "dataset": label,
+        "verify": True,
+        "input_format": "Protobuf",
+        "input_bytes": before.stat().st_size + after.stat().st_size,
+        "samples": stats["inputs"][0]["counts"]["samples"],
+        "equal": stats["equal"],
+        "added": stats["added"],
+        "removed": stats["removed"],
+        "changed": stats["changed"],
+        "emitted_diagnostics": len(doc["diagnostics"]),
+        "elapsed_ms_median": round(statistics.median(row[0] for row in rows) * 1000, 2),
+        "peak_rss_bytes_max": max(row[1] for row in rows),
+        "repetitions": reps,
+    }
+
+
 def main(cli, interop, reps):
     fixture = ROOT / "fixtures" / "a.pb"
     template = json.loads(subprocess.check_output([interop, "dump", fixture]))
@@ -107,6 +145,21 @@ def main(cli, interop, reps):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
         for verify in (False, True):
             results.append(measure(cli, "shared_stack_96", [deep_pb], None, reps, temp, verify=verify))
+        # Diff over the same shared-stack profile: semantically equal.
+        results.append(measure_diff(cli, "diff_equal_shared_stack_96", deep_pb, deep_pb, [], reps, temp))
+        # Many semantic differences with a tiny diagnostic budget.
+        payload2 = json.loads(deep_json.read_text())
+        profile2 = payload2["resourceProfiles"][0]["scopeProfiles"][0]["profiles"][0]
+        for i, row in enumerate(profile2["samples"]):
+            if i % 2 == 0:
+                row["values"] = [str(10 ** 9 + i)]
+        diff_json = temp / "deep-diff.json"
+        diff_json.write_text(json.dumps(payload2, separators=(",", ":")))
+        diff_pb = temp / "deep-diff.pb"
+        subprocess.run([cli, "merge", diff_json, "--output", diff_pb],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        results.append(measure_diff(cli, "diff_different_tiny_budget", deep_pb, diff_pb,
+                                    ["--max-diagnostic-bytes", "64"], reps, temp))
         print(json.dumps(results, indent=2))
 
 

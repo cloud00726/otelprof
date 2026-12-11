@@ -18,13 +18,14 @@ jobs:
         with:
           go-version-file: interop/go/go.mod
           cache-dependency-path: interop/go/go.sum
+      - run: go version
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - name: Install MoonBit
         shell: bash
         env:
-          MOONBIT_INSTALL_VERSION: v1.0.0-rc1+3c0520448
+          MOONBIT_INSTALL_VERSION: 1.0.0-rc1+3c0520448
         run: |
           curl --fail --show-error --silent --location \
             https://cli.moonbitlang.com/install/unix.sh \

@@ -28,6 +28,9 @@ otelprof validate fixtures/a.pb fixtures/b.pb --report validation.json
 otelprof merge fixtures/a.pb fixtures/b.pb --output merged.pb --verify --report merge.json
 otelprof verify fixtures/a.pb fixtures/b.pb --candidate merged.pb --report verify.json
 otelprof compact merged.pb --output compact.pb --report compact.json
+otelprof diff fixtures/a.pb fixtures/b.pb --json
+otelprof diff fixtures/a.pb fixtures/candidate-stale-resource.json --json
+otelprof diff fixtures/a.pb fixtures/candidate-stale-resource.json --max-diagnostic-bytes 1 --json
 ~~~
 
 - `--sample RESOURCE/SCOPE/PROFILE/SAMPLE` 的四个坐标从零开始。合并报告中的 `output_resource_start` 加上原始资源坐标即可定位对应输出记录，作用域、Profile 和样本坐标可直接沿用。
@@ -38,6 +41,17 @@ otelprof compact merged.pb --output compact.pb --report compact.json
 - `merge` 和 `verify` 按命令累计输入，`--max-total-input-bytes` 默认 256 MiB，`--max-samples` 默认 1,000,000 条样本记录。独立 `verify` 把候选算入总限额，`merge --verify` 的自生成候选仍按单文件输出上限检查。`validate` 逐文件完成检查，使用单文件上限。
 - `--max-diagnostic-bytes` 默认 1 MiB，按保留诊断对象各自的压缩 JSON UTF-8 字节数合计，报告说明字段及 JSON 缩进不计入。超限诊断记入 `omitted_diagnostics`，退出码仍反映操作结果。
 - `merge` 在提交前检查生成字节能否以同一格式和限额解码。`merge --verify` 在目标同目录写入独占临时文件，关闭后重新读回并执行独立语义核验，再原子替换输出路径。
+
+## diff 对比
+
+`diff BEFORE AFTER` 用与 `verify` 相同的独立字典展开比较两个导出，回答四个问题：是否语义等价、有哪些变化、诊断被截断后总数是否仍可信、比较是否在资源预算内完成。
+
+- 判定等价：`diff fixtures/a.pb fixtures/a.pb` 退出 `0`，文本输出 `diff equal`；`--json` 报告 `statistics.equal=true`、`complete=true`，`added/removed/changed` 全为 `0`。
+- 列出变化：`diff fixtures/a.pb fixtures/b.pb` 退出 `1`，文本输出 `diff not equal: added 1, removed 1, changed 0`，随后在 stderr 列出可定位的 `missing_record`/`added_record` 差异；`diff fixtures/a.pb fixtures/candidate-stale-resource.json` 报 `added 1`（候选多出一个资源，其属性错绑到 `app.go`）。
+- 截断后总数仍可信：`diff fixtures/a.pb fixtures/candidate-stale-resource.json --max-diagnostic-bytes 1 --json` 仍退出 `1`，`statistics.added` 保持 `1`、`diagnostics` 为空、`omitted_diagnostics>=1`。计数在比较过程中累计，不依赖保留的诊断。
+- 预算与完成状态：`--max-samples`、`--max-total-input-bytes` 共同约束 BEFORE 与 AFTER，超限退出 `1` 并报 `sample_limit`/`total_input_limit`，`statistics.complete=false`。无法解码、结构非法同样置 `complete=false`，与"已比较且不相等"区分。
+- 分组与格式：默认严格分组，`--relaxed-groups` 允许合法重新分组并忽略空资源、空作用域；`--format` 作用于 BEFORE，`--candidate-format` 作用于 AFTER，输入格式自动识别。
+- 计数口径：added/removed 按新增或缺失的记录出现次数统计，额外重复计入 added、来源侧多出计入 removed；changed 按可靠配对后发生语义变化的记录计数，同一记录多个字段变化计一次。新增或删除整个组时按该组一处计算，其子记录不重复累计。
 
 ## 字典压缩
 
@@ -75,7 +89,7 @@ otelprof verify fixtures/a.pb fixtures/b.pb \
 
 ## 嵌入 MoonBit
 
-下游模块声明依赖 `cyz/otelprof@0.3.0`，包中使用 `import { "cyz/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码并核验。
+下游模块声明依赖 `cyz/otelprof@0.4.0`，包中使用 `import { "cyz/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码、核验并对比。
 
 ~~~moonbit
 let a = @profiles.decode(bytes_a, Protobuf)
@@ -89,6 +103,12 @@ let compacted = @profiles.compact(request)
 let body = @profiles.encode(compacted.request.unwrap(), Protobuf)
 let candidate = @profiles.decode(body, Protobuf)
 let verified = @profiles.verify_merge([a, b], candidate)
+let compared = @profiles.diff(a, compacted.request.unwrap())
+guard compared.equal && compared.complete else {
+  abort(
+    "compacted output differs: added \{compared.added}, removed \{compared.removed}, changed \{compared.changed}",
+  )
+}
 ~~~
 
 核心以 `Bytes`、`Export` 和 `Limits` 为输入。`decode` 检查输入大小及编解码兼容性。`validate` 返回可收集的结构诊断，其他三个入口也执行结构检查。

@@ -17,6 +17,20 @@ priv struct RecordKey {
 }
 
 ///|
+/// Full difference counts accumulated while comparing, independent of which
+/// diagnostics survive the retention limits.
+priv struct Counts {
+  mut added : Int32
+  mut removed : Int32
+  mut changed : Int32
+}
+
+///|
+fn Counts::new() -> Counts {
+  { added: 0, removed: 0, changed: 0, }
+}
+
+///|
 // Intern recursively resolved records across inputs and candidate. Child IDs
 // encode the multiset without concatenating whole subtrees into every ancestor.
 fn Record::new(
@@ -298,6 +312,7 @@ fn[K : Hash + Eq] pair_unique(
   expected : Array[Record],
   actual : Array[Record],
   key : (Record) -> K?,
+  counts : Counts?,
 ) -> (Array[Record], Array[Record]) {
   if expected.is_empty() || actual.is_empty() {
     return (expected, actual)
@@ -314,6 +329,10 @@ fn[K : Hash + Eq] pair_unique(
       let candidate = actual[i]
       used[i] = true
       if source.values.stringify() != candidate.values.stringify() {
+        match counts {
+          Some(counted) => counted.changed += 1
+          None => ()
+        }
         difference(
           findings,
           source,
@@ -323,7 +342,7 @@ fn[K : Hash + Eq] pair_unique(
           (candidate.detail)(),
         )
       }
-      compare_records(findings, source.children, candidate.children)
+      compare_records(findings, source.children, candidate.children, counts)
     } else {
       missing.push(source)
     }
@@ -342,6 +361,7 @@ fn compare_records(
   findings : Findings,
   expected : Array[Record],
   actual : Array[Record],
+  counts : Counts?,
 ) -> Unit {
   let exact = buckets(actual, record => Some(record.key))
   let used = Array::make(actual.length(), false)
@@ -364,6 +384,10 @@ fn compare_records(
       continue
     }
     if expected_keys.get(record.key) is Some(indices) {
+      match counts {
+        Some(counted) => counted.added += 1
+        None => ()
+      }
       findings.add({
         severity: "error",
         code: "duplicate_record",
@@ -382,24 +406,42 @@ fn compare_records(
   // become a reliable anchor solely because one occurrence matched exactly.
   let source_ids = buckets(expected, profile_identity)
   let candidate_ids = buckets(actual, profile_identity)
-  let (missing, extra) = pair_unique(findings, missing, extra, record => {
-    if profile_identity(record) is Some(id) &&
-      source_ids.get(id) is Some([_]) &&
-      candidate_ids.get(id) is Some([_]) {
-      Some(id)
-    } else {
-      None
-    }
-  })
-  let (missing, extra) = pair_unique(findings, missing, extra, record => {
-    Some(record.values.stringify())
-  })
-  let (missing, extra) = pair_unique(findings, missing, extra, child_identity)
   let (missing, extra) = pair_unique(
-    findings, missing, extra, sample_observations,
+    findings,
+    missing,
+    extra,
+    record => {
+      if profile_identity(record) is Some(id) &&
+        source_ids.get(id) is Some([_]) &&
+        candidate_ids.get(id) is Some([_]) {
+        Some(id)
+      } else {
+        None
+      }
+    },
+    counts,
   )
-  let (residual, extra) = pair_unique(findings, missing, extra, sample_context)
+  let (missing, extra) = pair_unique(
+    findings,
+    missing,
+    extra,
+    record => Some(record.values.stringify()),
+    counts,
+  )
+  let (missing, extra) = pair_unique(
+    findings, missing, extra, child_identity, counts,
+  )
+  let (missing, extra) = pair_unique(
+    findings, missing, extra, sample_observations, counts,
+  )
+  let (residual, extra) = pair_unique(
+    findings, missing, extra, sample_context, counts,
+  )
   for record in residual {
+    match counts {
+      Some(counted) => counted.removed += 1
+      None => ()
+    }
     findings.add({
       severity: "error",
       code: "missing_record",
@@ -412,6 +454,10 @@ fn compare_records(
     })
   }
   for record in extra {
+    match counts {
+      Some(counted) => counted.added += 1
+      None => ()
+    }
     findings.add({
       severity: "error",
       code: "added_record",
@@ -428,6 +474,64 @@ fn compare_records(
 ///|
 /// Compare a candidate with independently expanded inputs as multisets. Strict grouping
 /// also preserves resource and scope container occurrences, including empty containers.
+fn verify_core(
+  inputs : Array[Export],
+  candidate : Export,
+  strict_grouping : Bool,
+  limits : Limits,
+  max_diagnostic_bytes : Int64,
+  counts : Counts?,
+  input_label~ : String = "input",
+  candidate_label~ : String = "candidate",
+) -> (Validation, Bool) {
+  let findings = Findings::new(limits~, max_diagnostic_bytes~)
+  let dictionary_keys = dictionary_pool()
+  let projected = inputs.mapi((i, input) => {
+    check_request(
+      input,
+      limits,
+      "\{input_label}[\{i}]",
+      findings,
+      pool=dictionary_keys,
+    )
+  })
+  let candidate_projection = check_request(
+    candidate,
+    limits,
+    candidate_label,
+    findings,
+    pool=dictionary_keys,
+  )
+  if !findings.valid {
+    return (findings.result(), false)
+  }
+  let expected : Array[Record] = []
+  let pool : Map[RecordKey, Int32] = Map([])
+  for i, input in inputs {
+    expected.push_iter(
+      records(
+        input,
+        "\{input_label}[\{i}]",
+        strict_grouping,
+        projected[i],
+        pool,
+      ).iter(),
+    )
+  }
+  compare_records(
+    findings,
+    expected,
+    records(
+      candidate, candidate_label, strict_grouping, candidate_projection, pool,
+    ),
+    counts,
+  )
+  (findings.result(), true)
+}
+
+///|
+/// Compare a candidate with independently expanded inputs as multisets. Strict grouping
+/// also preserves resource and scope container occurrences, including empty containers.
 pub fn verify_merge(
   inputs : Array[Export],
   candidate : Export,
@@ -435,32 +539,12 @@ pub fn verify_merge(
   limits~ : Limits = Limits::default(),
   max_diagnostic_bytes~ : Int64 = 1048576L,
 ) -> Validation {
-  let findings = Findings::new(limits~, max_diagnostic_bytes~)
-  let dictionary_keys = dictionary_pool()
-  let projected = inputs.mapi((i, input) => {
-    check_request(input, limits, "input[\{i}]", findings, pool=dictionary_keys)
-  })
-  let candidate_projection = check_request(
+  verify_core(
+    inputs,
     candidate,
+    strict_grouping,
     limits,
-    "candidate",
-    findings,
-    pool=dictionary_keys,
-  )
-  if !findings.valid {
-    return findings.result()
-  }
-  let expected : Array[Record] = []
-  let pool : Map[RecordKey, Int32] = Map([])
-  for i, input in inputs {
-    expected.push_iter(
-      records(input, "input[\{i}]", strict_grouping, projected[i], pool).iter(),
-    )
-  }
-  compare_records(
-    findings,
-    expected,
-    records(candidate, "candidate", strict_grouping, candidate_projection, pool),
-  )
-  findings.result()
+    max_diagnostic_bytes,
+    None,
+  ).0
 }

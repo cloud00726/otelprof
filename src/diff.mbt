@@ -2,6 +2,7 @@
 #derive(ToJson)
 pub(all) struct Diff {
   equal : Bool
+  complete : Bool
   added : Int32
   removed : Int32
   changed : Int32
@@ -13,34 +14,40 @@ pub(all) struct Diff {
 /// Compare two profiles semantically. Each file's dictionary is expanded
 /// independently, so renumbered or reordered dictionary entries never count as
 /// changes; only records that were added, removed, or changed are reported.
+///
+/// Full counts are accumulated while comparing and stay accurate regardless of
+/// `--max-diagnostics` or `--max-diagnostic-bytes`: extra occurrences of an
+/// expected record count as added, source occurrences missing from the
+/// candidate count as removed, and each reliably paired record with changed
+/// semantics counts once as changed even when several fields differ. Added or
+/// removed groups count as one occurrence at their own level; their children
+/// are not counted separately. When the comparison cannot finish (undecodable,
+/// structurally invalid or over-budget input), `complete` is false and the
+/// counts are not meaningful.
 pub fn diff(
   before : Export,
   after : Export,
+  strict_grouping~ : Bool = true,
   limits~ : Limits = Limits::default(),
   max_diagnostic_bytes~ : Int64 = 1048576L,
 ) -> Diff {
-  let verdict = verify_merge(
+  let counts = Counts::new()
+  let (verdict, complete) = verify_core(
     [before],
     after,
-    limits~,
-    max_diagnostic_bytes~,
+    strict_grouping,
+    limits,
+    max_diagnostic_bytes,
+    Some(counts),
+    input_label="before",
+    candidate_label="after",
   )
-  let mut added = 0
-  let mut removed = 0
-  let mut changed = 0
-  for d in verdict.diagnostics {
-    match d.code {
-      "added_record" => added += 1
-      "missing_record" => removed += 1
-      "semantic_mismatch" => changed += 1
-      _ => ()
-    }
-  }
   {
     equal: verdict.valid,
-    added,
-    removed,
-    changed,
+    complete,
+    added: counts.added,
+    removed: counts.removed,
+    changed: counts.changed,
     diagnostics: verdict.diagnostics,
     omitted_diagnostics: verdict.omitted_diagnostics,
   }

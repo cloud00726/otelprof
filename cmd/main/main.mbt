@@ -46,6 +46,8 @@ async fn run(args : Array[String]) -> Int32 {
   }
   if options.json {
     @stdio.stdout.write(report.render())
+  } else if options.operation == "diff" {
+    @stdio.stdout.write(report.diff_summary())
   } else if report.status == 0 {
     @stdio.stdout.write(
       "\{options.operation} ok (\{options.inputs.length()} input files)\n",

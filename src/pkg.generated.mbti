@@ -11,7 +11,7 @@ pub fn compact(Export, limits? : Limits, max_diagnostic_bytes? : Int64) -> Compa
 
 pub fn decode(Bytes, Format, limits? : Limits, path? : String) -> Export raise ProfileError
 
-pub fn diff(Export, Export, limits? : Limits, max_diagnostic_bytes? : Int64) -> Diff
+pub fn diff(Export, Export, strict_grouping? : Bool, limits? : Limits, max_diagnostic_bytes? : Int64) -> Diff
 
 pub fn encode(Export, Format) -> Bytes raise ProfileError
 
@@ -63,6 +63,7 @@ pub(all) struct Diagnostic {
 #derive(@json.ToJson)
 pub(all) struct Diff {
   equal : Bool
+  complete : Bool
   added : Int32
   removed : Int32
   changed : Int32

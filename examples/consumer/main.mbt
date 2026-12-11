@@ -13,6 +13,12 @@ fn main {
   let actual = try! @profiles.decode(binary, Protobuf)
   let verified = @profiles.verify_merge([original, original], actual)
   guard verified.valid else { abort("merged output changed meaning") }
+  let compared = @profiles.diff(combined, actual)
+  guard compared.equal && compared.complete else {
+    abort(
+      "compact output differs: added \{compared.added}, removed \{compared.removed}, changed \{compared.changed}",
+    )
+  }
   let report = try! @profiles.inspect(actual)
   println("independent consumer verified \{report.statistics.samples} samples")
 }

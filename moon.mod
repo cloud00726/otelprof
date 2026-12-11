@@ -1,6 +1,6 @@
 name = "cyz/otelprof"
 
-version = "0.3.0"
+version = "0.4.0"
 
 import {
   "moonbit-community/opentelemetry@0.2.0",
@@ -14,7 +14,7 @@ repository = "https://github.com/cloud00726/otelprof"
 
 license = "Apache-2.0"
 
-description = "Inspect, validate, merge, verify and compact OTLP Profiles exports."
+description = "Inspect, validate, merge, verify, diff and compact OTLP Profiles exports."
 
 keywords = [ "opentelemetry", "otlp", "profiles" ]
 

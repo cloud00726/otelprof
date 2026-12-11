@@ -1,5 +1,5 @@
 ///|
-let cli_version : String = "0.3.0"
+let cli_version : String = "0.4.0"
 
 ///|
 let usage : String =
@@ -8,7 +8,7 @@ let usage : String =
   #|otelprof merge INPUT... --output FILE [--verify] [--output-format pb|json]
   #|otelprof compact INPUT --output FILE [--output-format pb|json]
   #|otelprof verify INPUT... --candidate FILE [--candidate-format pb|json] [--relaxed-groups]
-  #|otelprof diff BEFORE AFTER
+  #|otelprof diff BEFORE AFTER [--candidate-format pb|json] [--relaxed-groups]
   #|
   #|Common: --format auto|pb|json    --report FILE    --json    -h, --help    -V, --version
   #|        --max-input-bytes N    --max-dictionary-entries N    --max-diagnostics N
@@ -152,8 +152,11 @@ fn parse(args : Array[String]) -> Options raise CliError {
       "--output" | "--output-format" if operation == "merge" ||
         operation == "compact" => true
       "--verify" if operation == "merge" => false
-      "--candidate" | "--candidate-format" if operation == "verify" => true
-      "--relaxed-groups" if operation == "verify" => false
+      "--candidate" if operation == "verify" => true
+      "--candidate-format" if operation == "verify" || operation == "diff" =>
+        true
+      "--relaxed-groups" if operation == "verify" || operation == "diff" =>
+        false
       _ => raise Usage("unexpected option \{arg} for \{operation}")
     }
     if takes_value {

@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(program, *args, code=0):
+    assert all(isinstance(arg, (str, int, Path)) for arg in args), "CLI arguments must be scalars or paths"
     command = [str(program), *map(str, args)]
     result = subprocess.run(command, capture_output=True, text=True)
     assert result.returncode == code, (
@@ -189,7 +190,7 @@ def check_report_stages(cli, report, temp, a, b):
         assert helped.returncode == 0 and "Exit status:" in helped.stdout and helped.stderr == ""
     for args in (("--version",), ("-V",), ("version",)):
         versioned = subprocess.run([cli, *args], capture_output=True, text=True)
-        assert versioned.returncode == 0 and versioned.stdout.startswith("otelprof 0.3.0 ") and versioned.stderr == ""
+        assert versioned.returncode == 0 and versioned.stdout.startswith("otelprof 0.4.0 ") and versioned.stderr == ""
     positional_help = subprocess.run([cli, "validate", "--", "--help"], capture_output=True, text=True)
     assert positional_help.returncode == 2 and "error file_io --help:" in positional_help.stderr
 
@@ -344,6 +345,147 @@ def check_budgets(report, temp, a, b, candidate, changed):
     capped = report("verify", a, b, "--candidate", changed, "--max-diagnostic-bytes", 900, code=1)
     size = sum(len(json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode()) for d in capped["diagnostics"])
     assert 0 < size <= 900 and not list(temp.glob(".otelprof-*"))
+
+
+def check_diff(cli, go, report, temp, a, b, good):
+    def scope(value):
+        return value["resourceProfiles"][0]["scopeProfiles"][0]
+
+    before = write_json(temp / "diff-before.json", good)
+    equal = report("diff", a, a)
+    stats = equal["statistics"]
+    assert stats["complete"] is True and stats["equal"] is True
+    assert stats["grouping"] == "strict"
+    assert (stats["added"], stats["removed"], stats["changed"]) == (0, 0, 0)
+    assert equal["diagnostics"] == [] and equal["exit_code"] == 0
+
+    different = report("diff", a, b, code=1)
+    stats = different["statistics"]
+    assert stats["complete"] is True and stats["equal"] is False
+    assert (stats["added"], stats["removed"], stats["changed"]) == (1, 1, 0)
+    swapped = report("diff", b, a, code=1)["statistics"]
+    assert (swapped["added"], swapped["removed"]) == (stats["removed"], stats["added"])
+
+    text = subprocess.run([cli, "diff", a, b], capture_output=True, text=True)
+    assert text.returncode == 1
+    assert text.stdout == "diff not equal: added 1, removed 1, changed 0\n"
+    assert "added_record" in text.stderr and "missing_record" in text.stderr
+    assert subprocess.run([cli, "diff", a, a], capture_output=True, text=True).stdout == "diff equal\n"
+    assert subprocess.run([cli, "diff", a, b, "--max-diagnostic-bytes", "1"],
+                          capture_output=True, text=True).stdout == \
+        "diff not equal: added 1, removed 1, changed 0 (2 diagnostics omitted)\n"
+
+    duplicate = copy.deepcopy(good)
+    records(duplicate).append(copy.deepcopy(records(duplicate)[0]))
+    dup_path = write_json(temp / "diff-duplicate.json", duplicate)
+    dup = report("diff", before, dup_path, code=1)["statistics"]
+    assert dup["complete"] and not dup["equal"]
+    assert (dup["added"], dup["removed"], dup["changed"]) == (1, 0, 0)
+    for flags in (("--max-diagnostic-bytes", "1"), ("--max-diagnostics", "1")):
+        capped = report("diff", before, dup_path, *flags, code=1)
+        assert capped["statistics"]["added"] == 1
+        assert len(capped["diagnostics"]) <= 1 and len(capped["diagnostics"]) + capped["omitted_diagnostics"] == 1
+
+    stale_path = temp / "candidate-stale-resource.json"
+    stale = report("diff", before, stale_path, code=1)
+    assert stale["statistics"]["complete"] and stale["statistics"]["changed"] == 1
+    capped = report("diff", before, stale_path, "--max-diagnostic-bytes", "1", code=1)
+    assert capped["statistics"]["changed"] == 1 and capped["statistics"]["equal"] is False
+
+    replacement = copy.deepcopy(good)
+    records(replacement)[0]["stackIndex"] = records(good, 1)[0]["stackIndex"]
+    records(replacement)[0]["values"][0] = "99"
+    path = write_json(temp / "diff-replace.json", replacement)
+    replaced = report("diff", before, path, code=1)["statistics"]
+    assert (replaced["added"], replaced["removed"], replaced["changed"]) == (1, 1, 0)
+
+    identified = copy.deepcopy(good)
+    profile(identified)["profileId"] = base64.b64encode(bytes([9]) * 16).decode()
+    profile(identified, 1)["profileId"] = base64.b64encode(bytes([10]) * 16).decode()
+
+    second = profile(identified, 1)
+    identified["resourceProfiles"].pop()
+    scope(identified)["profiles"].append(second)
+    identified_path = write_json(temp / "diff-identified.json", identified)
+
+    two_fields = copy.deepcopy(identified)
+    profile(two_fields)["durationNano"] = "41"
+    profile(two_fields)["period"] = "5"
+    path = write_json(temp / "diff-two-fields.json", two_fields)
+    found = [d for d in report("diff", identified_path, path, code=1)["diagnostics"] if d["severity"] == "error"]
+    assert report("diff", identified_path, path, code=1)["statistics"]["changed"] == 1
+    assert {d["path"].split(".")[-1] for d in found} >= {"duration_nano", "period"}, found
+
+    two_records = copy.deepcopy(identified)
+    profile(two_records)["durationNano"] = "41"
+    scope(two_records)["profiles"][1]["durationNano"] = "42"
+    path = write_json(temp / "diff-two-records.json", two_records)
+    assert report("diff", identified_path, path, code=1)["statistics"]["changed"] == 2
+
+    reordered = copy.deepcopy(two_records)
+    scope(reordered)["profiles"].reverse()
+    path = write_json(temp / "diff-reordered.json", reordered)
+    found = [d for d in report("diff", identified_path, path, code=1)["diagnostics"] if d["severity"] == "error"]
+    assert len(found) == 2 and {d["actual"] for d in found} == {"41", "42"}, found
+    for d in found:
+        i = int(d["actual"]) - 41
+        assert f".profiles[{i}]." in d["source"] and f".profiles[{1 - i}]." in d["candidate"], d
+
+    relaxed = copy.deepcopy(good)
+    relaxed["resourceProfiles"].append({"schemaUrl": "https://example.com/empty"})
+    path = write_json(temp / "diff-empty-group.json", relaxed)
+    assert report("diff", before, path, code=1)["statistics"]["added"] >= 1
+    relaxed_report = report("diff", before, path, "--relaxed-groups")
+    assert relaxed_report["statistics"]["equal"] is True
+    assert relaxed_report["statistics"]["grouping"] == "relaxed"
+
+    go_json = temp / "go.unknown"
+    assert report("diff", a, go_json)["statistics"]["equal"] is True
+    assert report("diff", go_json, a)["statistics"]["equal"] is True
+    plain_b, plain_j = temp / "plain.pbbytes", temp / "plain.jsonbytes"
+    plain_b.write_bytes(a.read_bytes())
+    plain_j.write_bytes(go_json.read_bytes())
+    assert report("diff", plain_b, plain_j, "--format", "pb", "--candidate-format", "json")["statistics"]["equal"] is True
+
+    for flag, cap, error in (
+        ("--max-total-input-bytes", "1", "total_input_limit"),
+        ("--max-samples", "1", "sample_limit"),
+    ):
+        limited = report("diff", a, b, flag, cap, code=1)
+        assert limited["statistics"]["complete"] is False
+        assert contains_code(limited, error)
+        assert "equal" not in limited["statistics"]
+    at_budget = report("diff", a, b, "--max-total-input-bytes", a.stat().st_size + b.stat().st_size, code=1)
+    assert at_budget["statistics"]["complete"] is True
+
+    truncated = temp / "truncated.pb"
+    truncated.write_bytes(a.read_bytes()[:-1])
+    bad = report("diff", a, truncated, code=1)
+    assert bad["statistics"]["complete"] is False and contains_code(bad, "truncated_protobuf")
+    unknown = temp / "unknown.pb"
+    unknown.write_bytes(a.read_bytes() + b"\x78\x01")
+    unknown_report = report("diff", a, unknown, code=2)
+    assert unknown_report["statistics"]["complete"] is False
+    assert contains_code(unknown_report, "unknown_field")
+    assert report("diff", a, temp / "absent.pb", code=2)["statistics"]["complete"] is False
+    usage = report("diff", a, code=2)
+    assert usage["statistics"]["complete"] is False and contains_code(usage, "usage")
+    assert report("diff", a, b, b, code=2)["statistics"]["complete"] is False
+
+    invalid = copy.deepcopy(good)
+    records(invalid)[0]["stackIndex"] = -1
+    path = write_json(temp / "diff-invalid.json", invalid)
+    invalid_report = report("diff", before, path, code=1)
+    assert invalid_report["statistics"]["complete"] is False
+    assert contains_code(invalid_report, "index_out_of_range")
+
+    requested = temp / "diff-report.json"
+    success = run(cli, "diff", a, b, "--report", requested, "--json", code=1)
+    assert success == requested.read_text()
+    saved = json.loads(requested.read_text())
+    assert saved["statistics"]["added"] == 1
+    assert json.loads(success)["stages"]["verification"] == "failed"
+    assert report("diff", a, a)["stages"]["verification"] == "passed"
 
 
 def accept(cli, go, temp, update):
@@ -601,6 +743,9 @@ def accept(cli, go, temp, update):
     done("packed, unpacked and mixed fields preserve order and match the Go oracle")
     check_budgets(report, temp, a, b, merged, wrong_resource)
     done("aggregate byte, sample and diagnostic budgets preserve output and verdicts")
+
+    check_diff(cli, go, report, temp, a, b, good)
+    done("diff verdicts, full counts, limits, formats, budgets and machine report")
 
     print(f"{count} acceptance groups passed")
 
