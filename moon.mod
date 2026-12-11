@@ -3,9 +3,9 @@ name = "cyz/otelprof"
 version = "0.3.0"
 
 import {
-  "moonbit-community/opentelemetry@0.1.8",
-  "moonbitlang/protobuf@0.1.3",
-  "moonbitlang/async@0.22.10",
+  "moonbit-community/opentelemetry@0.2.0",
+  "moonbitlang/protobuf@0.2.0",
+  "moonbitlang/async@0.22.11",
 }
 
 readme = "README.md"
