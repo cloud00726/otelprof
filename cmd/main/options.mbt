@@ -8,6 +8,7 @@ let usage : String =
   #|otelprof merge INPUT... --output FILE [--verify] [--output-format pb|json]
   #|otelprof compact INPUT --output FILE [--output-format pb|json]
   #|otelprof verify INPUT... --candidate FILE [--candidate-format pb|json] [--relaxed-groups]
+  #|otelprof diff BEFORE AFTER
   #|
   #|Common: --format auto|pb|json    --report FILE    --json    -h, --help    -V, --version
   #|        --max-input-bytes N    --max-dictionary-entries N    --max-diagnostics N
@@ -116,7 +117,7 @@ fn budget(
 fn parse(args : Array[String]) -> Options raise CliError {
   guard args.length() > 1 else { raise Usage("expected a command") }
   let operation = args[1]
-  guard ["inspect", "validate", "merge", "verify", "compact"].contains(
+  guard ["inspect", "validate", "merge", "verify", "compact", "diff"].contains(
     operation,
   ) else {
     raise Usage("unknown command \{operation}")
@@ -167,6 +168,9 @@ fn parse(args : Array[String]) -> Options raise CliError {
   }
   guard !inputs.is_empty() else {
     raise Usage("at least one input file is required")
+  }
+  if operation == "diff" && inputs.length() != 2 {
+    raise Usage("diff requires exactly two input files (BEFORE AFTER)")
   }
   if (operation == "inspect" || operation == "compact") && inputs.length() != 1 {
     raise Usage("\{operation} requires one input file")
@@ -255,7 +259,7 @@ fn help_requested(args : Array[String]) -> Bool {
   if first == "--help" || first == "-h" || first == "help" {
     return true
   }
-  ["inspect", "validate", "merge", "verify", "compact"].contains(first) &&
+  ["inspect", "validate", "merge", "verify", "compact", "diff"].contains(first) &&
   has_flag(args, "--help", "-h")
 }
 

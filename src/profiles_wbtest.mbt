@@ -116,3 +116,18 @@ test "semantic dictionary IDs preserve duplicate warnings for an explicit zero r
     }),
   )
 }
+///|
+test "diff classifies changed values and detects equality" {
+  let before = minimal_fixture("[1]", "")
+  let changed = diff(before, minimal_fixture("[2]", ""))
+  assert_false(changed.equal)
+  assert_eq(changed.changed, 1)
+  assert_eq(changed.added, 0)
+  assert_eq(changed.removed, 0)
+  assert_true(
+    changed.diagnostics.iter().any(d => d.code == "semantic_mismatch"),
+  )
+  let same = diff(before, before)
+  assert_true(same.equal)
+  assert_eq(same.changed + same.added + same.removed, 0)
+}

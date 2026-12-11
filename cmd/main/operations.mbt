@@ -127,6 +127,27 @@ async fn execute(options : Options, report : Report) -> Unit {
         report.verification_stage = "passed"
       }
     }
+    "diff" => {
+      report.verification_stage = "failed"
+      let result = @profiles.diff(
+        inputs[0],
+        inputs[1],
+        limits=options.limits,
+        max_diagnostic_bytes=options.max_diagnostic_bytes,
+      )
+      report.validation({
+        valid: result.equal,
+        diagnostics: result.diagnostics,
+        omitted_diagnostics: result.omitted_diagnostics,
+      })
+      report.statistics["equal"] = Json(result.equal)
+      report.statistics["added"] = Json(result.added)
+      report.statistics["removed"] = Json(result.removed)
+      report.statistics["changed"] = Json(result.changed)
+      if result.equal {
+        report.verification_stage = "passed"
+      }
+    }
     "merge" => {
       let merged = @profiles.merge(
         inputs,

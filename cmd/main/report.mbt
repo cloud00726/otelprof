@@ -16,6 +16,7 @@ priv struct Report {
 fn Report::new(operation : String, options? : Options) -> Report {
   let verifies = operation == "verify" ||
     operation == "compact" ||
+    operation == "diff" ||
     (options is Some(parsed) && parsed.verify)
   let destination = options.bind(parsed => parsed.report)
   let limits = options
