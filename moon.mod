@@ -10,6 +10,8 @@ import {
 
 readme = "README.md"
 
+repository = "https://github.com/cloud00726/otelprof"
+
 license = "Apache-2.0"
 
 description = "Inspect, validate, merge, verify and compact OTLP Profiles exports."
