@@ -435,7 +435,7 @@ pub fn verify_merge(
   limits~ : Limits = Limits::default(),
   max_diagnostic_bytes~ : Int64 = 1048576L,
 ) -> Validation {
-  let findings = Findings::new(limits, max_diagnostic_bytes~)
+  let findings = Findings::new(limits~, max_diagnostic_bytes~)
   let dictionary_keys = dictionary_pool()
   let projected = inputs.mapi((i, input) => {
     check_request(input, limits, "input[\{i}]", findings, pool=dictionary_keys)

@@ -282,7 +282,7 @@ pub fn validate(
   limits~ : Limits = Limits::default(),
   path~ : String = "input[0]",
 ) -> Validation {
-  let findings = Findings::new(limits)
+  let findings = Findings::new(limits~)
   ignore(check_request(request, limits, path, findings))
   findings.result()
 }

@@ -4,16 +4,11 @@ priv struct Report {
   inputs : Array[String]
   output : String?
   candidate : String?
-  limit : Int32
   mut status : Int32
-  mut omitted : Int32
   mut verification_stage : String
   mut output_stage : String
   mut report_stage : String
-  diagnostics : Array[@profiles.Diagnostic]
-  diagnostic_sizes : Array[Int64]
-  max_diagnostic_bytes : Int64
-  mut diagnostic_bytes : Int64
+  findings : @profiles.Findings
   statistics : Map[String, Json]
 }
 
@@ -23,16 +18,18 @@ fn Report::new(operation : String, options? : Options) -> Report {
     operation == "compact" ||
     (options is Some(parsed) && parsed.verify)
   let destination = options.bind(parsed => parsed.report)
+  let limits = options
+    .map(parsed => parsed.limits)
+    .unwrap_or(@profiles.Limits::default())
+  let max_diagnostic_bytes = options
+    .map(parsed => parsed.max_diagnostic_bytes)
+    .unwrap_or(1048576L)
   {
     operation,
     inputs: options.map(parsed => parsed.inputs).unwrap_or([]),
     output: options.bind(parsed => parsed.output),
     candidate: options.bind(parsed => parsed.candidate),
-    limit: options
-    .map(parsed => parsed.limits)
-    .unwrap_or(@profiles.Limits::default()).max_diagnostics,
     status: 0,
-    omitted: 0,
     verification_stage: if verifies {
       "skipped"
     } else {
@@ -48,12 +45,7 @@ fn Report::new(operation : String, options? : Options) -> Report {
     } else {
       "not_requested"
     },
-    diagnostics: [],
-    diagnostic_sizes: [],
-    max_diagnostic_bytes: options
-    .map(parsed => parsed.max_diagnostic_bytes)
-    .unwrap_or(1048576L),
-    diagnostic_bytes: 0L,
+    findings: @profiles.Findings::new(limits~, max_diagnostic_bytes~),
     statistics: Map([]),
   }
 }
@@ -78,43 +70,12 @@ fn make_diagnostic(
 
 ///|
 fn Report::add(self : Report, d : @profiles.Diagnostic) -> Unit {
-  let warning = if d.severity == "error" {
-    self.diagnostics.search_by(item => item.severity == "warning")
-  } else {
-    None
-  }
-  if self.diagnostics.length() >= self.limit && warning is None {
-    self.omitted += 1
-    return
-  }
-  let size = @utf8.encode(Json(d).stringify()).length().to_int64()
-  if warning is Some(i) &&
-    (
-      self.diagnostics.length() >= self.limit ||
-      size > self.max_diagnostic_bytes - self.diagnostic_bytes
-    ) &&
-    size <=
-    self.max_diagnostic_bytes - self.diagnostic_bytes + self.diagnostic_sizes[i] {
-    let _ = self.diagnostics.remove(i)
-    self.diagnostic_bytes -= self.diagnostic_sizes.remove(i)
-    self.omitted += 1
-  }
-  if self.diagnostics.length() < self.limit &&
-    size <= self.max_diagnostic_bytes - self.diagnostic_bytes {
-    self.diagnostics.push(d)
-    self.diagnostic_sizes.push(size)
-    self.diagnostic_bytes += size
-  } else {
-    self.omitted += 1
-  }
+  self.findings.add(d)
 }
 
 ///|
 fn Report::validation(self : Report, value : @profiles.Validation) -> Unit {
-  for d in value.diagnostics {
-    self.add(d)
-  }
-  self.omitted += value.omitted_diagnostics
+  self.findings.merge(value)
   if !value.valid {
     self.status = self.status.max(1)
   }
@@ -122,6 +83,7 @@ fn Report::validation(self : Report, value : @profiles.Validation) -> Unit {
 
 ///|
 fn Report::json(self : Report) -> Json {
+  let validation = self.findings.result()
   Json::object({
     "report_version": Json(1),
     "protocol_baseline": Json(@profiles.protocol_baseline),
@@ -140,8 +102,8 @@ fn Report::json(self : Report) -> Json {
     "output": Json(self.output),
     "candidate": Json(self.candidate),
     "statistics": Json::object(self.statistics),
-    "diagnostics": Json(self.diagnostics),
-    "omitted_diagnostics": Json(self.omitted),
+    "diagnostics": Json(validation.diagnostics),
+    "omitted_diagnostics": Json(validation.omitted_diagnostics),
     "stages": Json::object({
       "verification": Json(self.verification_stage),
       "output": Json(self.output_stage),
@@ -197,7 +159,8 @@ async fn Report::save(self : Report, path : String) -> Unit {
 
 ///|
 async fn print_diagnostics(report : Report) -> Unit {
-  for d in report.diagnostics {
+  let validation = report.findings.result()
+  for d in validation.diagnostics {
     @stdio.stderr.write("\{d.severity} \{d.code} \{d.path}: \{d.message}\n")
     if d.source is Some(source) && source != d.path {
       @stdio.stderr.write("  source \{source}\n")
@@ -209,7 +172,9 @@ async fn print_diagnostics(report : Report) -> Unit {
       @stdio.stderr.write("  actual   \{value.stringify()}\n")
     }
   }
-  if report.omitted > 0 {
-    @stdio.stderr.write("\{report.omitted} additional diagnostics omitted\n")
+  if validation.omitted_diagnostics > 0 {
+    @stdio.stderr.write(
+      "\{validation.omitted_diagnostics} additional diagnostics omitted\n",
+    )
   }
 }

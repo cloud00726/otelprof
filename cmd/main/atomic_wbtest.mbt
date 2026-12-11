@@ -48,7 +48,7 @@ async test "a late report failure preserves an already verified and committed ex
   assert_eq(report.verification_stage, "passed")
   assert_eq(report.output_stage, "committed")
   assert_eq(report.report_stage, "failed")
-  assert_eq(report.diagnostics[0].code, "file_io")
+  assert_eq(report.findings.result().diagnostics[0].code, "file_io")
   assert_eq(read_bytes(output, options.limits, "output"), committed)
   let children = @fs.readdir(directory, include_hidden=true)
   assert_eq(children.length(), 3)

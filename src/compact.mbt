@@ -37,7 +37,7 @@ pub fn compact(
   limits~ : Limits = Limits::default(),
   max_diagnostic_bytes~ : Int64 = 1048576L,
 ) -> CompactResult {
-  let findings = Findings::new(limits, max_diagnostic_bytes~)
+  let findings = Findings::new(limits~, max_diagnostic_bytes~)
   ignore(check_request(request, limits, "input[0]", findings))
   let removed : Map[String, Int32] = Map([])
   if !findings.valid {

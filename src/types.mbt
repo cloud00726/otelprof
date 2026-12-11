@@ -93,7 +93,7 @@ pub(all) struct Validation {
 }
 
 ///|
-priv struct Findings {
+pub struct Findings {
   items : Array[Diagnostic]
   limit : Int32
   byte_limit : Int64
@@ -104,8 +104,9 @@ priv struct Findings {
 }
 
 ///|
-fn Findings::new(
-  limits : Limits,
+/// Create a bounded diagnostic collector that prioritizes errors over warnings.
+pub fn Findings::new(
+  limits~ : Limits = Limits::default(),
   max_diagnostic_bytes~ : Int64 = 1048576L,
 ) -> Findings {
   {
@@ -120,7 +121,8 @@ fn Findings::new(
 }
 
 ///|
-fn Findings::add(self : Findings, item : Diagnostic) -> Unit {
+/// Add a diagnostic, evicting the oldest warning if necessary to retain an error.
+pub fn Findings::add(self : Findings, item : Diagnostic) -> Unit {
   let error = item.severity == "error"
   if error {
     self.valid = false
@@ -152,6 +154,18 @@ fn Findings::add(self : Findings, item : Diagnostic) -> Unit {
 }
 
 ///|
+/// Merge a Validation result into this diagnostic collector.
+pub fn Findings::merge(self : Findings, validation : Validation) -> Unit {
+  for item in validation.diagnostics {
+    self.add(item)
+  }
+  self.omitted += validation.omitted_diagnostics
+  if !validation.valid {
+    self.valid = false
+  }
+}
+
+///|
 fn Findings::error(
   self : Findings,
   code : String,
@@ -172,7 +186,8 @@ fn Findings::warning(
 }
 
 ///|
-fn Findings::result(self : Findings) -> Validation {
+/// Return the collected Validation snapshot.
+pub fn Findings::result(self : Findings) -> Validation {
   {
     valid: self.valid,
     diagnostics: self.items,

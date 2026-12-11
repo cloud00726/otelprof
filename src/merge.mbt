@@ -50,7 +50,7 @@ pub fn merge(
   limits~ : Limits = Limits::default(),
   max_diagnostic_bytes~ : Int64 = 1048576L,
 ) -> MergeResult {
-  let findings = Findings::new(limits, max_diagnostic_bytes~)
+  let findings = Findings::new(limits~, max_diagnostic_bytes~)
   let pool = dictionary_pool()
   let projections = inputs.mapi((i, input) => {
     check_request(input, limits, "input[\{i}]", findings, pool~)

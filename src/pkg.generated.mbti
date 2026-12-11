@@ -60,6 +60,20 @@ pub(all) struct Diagnostic {
 
 type Export
 
+pub struct Findings {
+  items : Array[Diagnostic]
+  limit : Int32
+  byte_limit : Int64
+  sizes : Array[Int64]
+  mut used : Int64
+  mut valid : Bool
+  mut omitted : Int32
+}
+pub fn Findings::add(Self, Diagnostic) -> Unit
+pub fn Findings::merge(Self, Validation) -> Unit
+pub fn Findings::new(limits? : Limits, max_diagnostic_bytes? : Int64) -> Self
+pub fn Findings::result(Self) -> Validation
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Format {
   Protobuf
