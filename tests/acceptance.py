@@ -184,6 +184,15 @@ def check_pairing(report, temp, template):
 
 
 def check_report_stages(cli, report, temp, a, b):
+    for args in (("--help",), ("-h",), ("help",), ("merge", "-h"), ("verify", a, "--help")):
+        helped = subprocess.run([cli, *args], capture_output=True, text=True)
+        assert helped.returncode == 0 and "Exit status:" in helped.stdout and helped.stderr == ""
+    for args in (("--version",), ("-V",), ("version",)):
+        versioned = subprocess.run([cli, *args], capture_output=True, text=True)
+        assert versioned.returncode == 0 and versioned.stdout.startswith("otelprof 0.3.0 ") and versioned.stderr == ""
+    positional_help = subprocess.run([cli, "validate", "--", "--help"], capture_output=True, text=True)
+    assert positional_help.returncode == 2 and "error file_io --help:" in positional_help.stderr
+
     output = temp / "report-output.pb"
     bad_report = temp / "usage-must-not-write.json"
     failed = subprocess.run(

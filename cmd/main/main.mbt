@@ -1,13 +1,13 @@
 ///|
 async fn run(args : Array[String]) -> Int32 {
-  if args.length() > 1 &&
-    (
-      args[1] == "--help" ||
-      args[1] == "-h" ||
-      args[1] == "help" ||
-      (args.length() == 3 && args[2] == "--help")
-    ) {
+  if help_requested(args) {
     @stdio.stdout.write(usage + "\n")
+    return 0
+  }
+  if version_requested(args) {
+    @stdio.stdout.write(
+      "otelprof \{cli_version} (\{@profiles.protocol_baseline})\n",
+    )
     return 0
   }
   let options = parse(args) catch {

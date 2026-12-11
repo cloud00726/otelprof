@@ -1,4 +1,7 @@
 ///|
+let cli_version : String = "0.3.0"
+
+///|
 let usage : String =
   #|otelprof inspect INPUT [--sample RESOURCE/SCOPE/PROFILE/SAMPLE] [--json]
   #|otelprof validate INPUT...
@@ -6,7 +9,7 @@ let usage : String =
   #|otelprof compact INPUT --output FILE [--output-format pb|json]
   #|otelprof verify INPUT... --candidate FILE [--candidate-format pb|json] [--relaxed-groups]
   #|
-  #|Common: --format auto|pb|json    --report FILE    --json
+  #|Common: --format auto|pb|json    --report FILE    --json    -h, --help    -V, --version
   #|        --max-input-bytes N    --max-dictionary-entries N    --max-diagnostics N
   #|        --max-total-input-bytes N    --max-samples N    --max-diagnostic-bytes N
   #|Use -- before input paths starting with a hyphen.
@@ -227,4 +230,37 @@ fn json_requested(args : Array[String]) -> Bool {
     }
   }
   false
+}
+
+///|
+fn has_flag(args : Array[String], long : String, short : String) -> Bool {
+  for i in 1..<args.length() {
+    let arg = args[i]
+    if arg == "--" {
+      return false
+    }
+    if arg == long || arg == short {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn help_requested(args : Array[String]) -> Bool {
+  if args.length() <= 1 {
+    return false
+  }
+  let first = args[1]
+  if first == "--help" || first == "-h" || first == "help" {
+    return true
+  }
+  ["inspect", "validate", "merge", "verify", "compact"].contains(first) &&
+  has_flag(args, "--help", "-h")
+}
+
+///|
+fn version_requested(args : Array[String]) -> Bool {
+  args.length() == 2 &&
+  (args[1] == "--version" || args[1] == "-V" || args[1] == "version")
 }
