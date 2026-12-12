@@ -164,3 +164,16 @@ python3 scripts/benchmark.py --cli _build/bin/otelprof --interop _build/bin/otel
 ## 0.4.0 语义 diff
 
 本机运行 `scripts/check.sh` 通过。Native 15/15，JS、Wasm GC 和 Wasm 各 12/12。22 组 CLI/Go 验收包括严格和宽松分组、跨格式、双输入预算、重复样本计数、诊断截断，以及同层 Profile 重排后的字段路径。独立发布检查覆盖七表压缩、真实堆采样和 79 个字段变异。消费检查从源码归档提取示例和库，在临时工作区通过公开接口验证两个样本。
+
+0.4.0 的首次验收提交 `2bebd0f` 在 Ubuntu 和 macOS 均通过。对应的本地源码包有 64 个条目，共 123,552 字节，SHA-256 为 `3b938954e264382ef3b44c8da9f49d861f1703ca9e39f5df80e3a1dcdce9c03e`。包含后续文档或测试更新的归档需重新计算校验值。[首次双平台 CI](https://github.com/cloud00726/otelprof/actions/runs/48819856457)
+
+macOS arm64 上运行 `python3 benchmarks/run.py --cli _build/bin/otelprof --interop _build/bin/otelprof-interop`。各用例运行三次，耗时取中位数，RSS 取最大峰值。
+
+| 用例 | 中位耗时 | 最大峰值 RSS |
+| --- | ---: | ---: |
+| 2,000 样本、96 帧共享栈，合并并核验 | 24.47 ms | 10.31 MiB |
+| 40,000 样本，合并并核验 | 478.85 ms | 138.55 MiB |
+| 2,000 样本、共享栈，比较等价输入 | 15.11 ms | 10.17 MiB |
+| 2,000 样本、大量差异、极小诊断预算 | 160.94 ms | 11.59 MiB |
+
+大量差异用例输出 0 条详细诊断，完整统计为新增 1,000、删除 1,000。第 22 组覆盖单独重排 Profile、字典重编号、空作用域、等价的作用域拆分，以及两项双输入预算在达标和仅超 1 时的结果。

@@ -103,7 +103,8 @@ let compacted = @profiles.compact(request)
 let body = @profiles.encode(compacted.request.unwrap(), Protobuf)
 let candidate = @profiles.decode(body, Protobuf)
 let verified = @profiles.verify_merge([a, b], candidate)
-let compared = @profiles.diff(a, compacted.request.unwrap())
+guard verified.valid else { abort("merged output changed meaning") }
+let compared = @profiles.diff(request, candidate)
 guard compared.equal && compared.complete else {
   abort(
     "compacted output differs: added \{compared.added}, removed \{compared.removed}, changed \{compared.changed}",
