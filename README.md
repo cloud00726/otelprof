@@ -31,6 +31,8 @@ otelprof compact merged.pb --output compact.pb --report compact.json
 otelprof diff fixtures/a.pb fixtures/b.pb --json
 otelprof diff fixtures/a.pb fixtures/candidate-stale-resource.json --json
 otelprof diff fixtures/a.pb fixtures/candidate-stale-resource.json --max-diagnostic-bytes 1 --json
+otelprof fingerprint fixtures/a.pb
+otelprof fingerprint fixtures/a.pb --relaxed-groups --json
 ~~~
 
 - `--sample RESOURCE/SCOPE/PROFILE/SAMPLE` 的四个坐标从零开始。合并报告中的 `output_resource_start` 加上原始资源坐标即可定位对应输出记录，作用域、Profile 和样本坐标可直接沿用。
@@ -52,6 +54,27 @@ otelprof diff fixtures/a.pb fixtures/candidate-stale-resource.json --max-diagnos
 - 预算与完成状态：`--max-samples`、`--max-total-input-bytes` 共同约束 BEFORE 与 AFTER，超限退出 `1` 并报 `sample_limit`/`total_input_limit`，`statistics.complete=false`。无法解码、结构非法同样置 `complete=false`，与"已比较且不相等"区分。
 - 分组与格式：默认严格分组，`--relaxed-groups` 允许合法重新分组并忽略空资源、空作用域；`--format` 作用于 BEFORE，`--candidate-format` 作用于 AFTER，输入格式自动识别。
 - 计数口径：added/removed 按新增或缺失的记录出现次数统计，额外重复计入 added、来源侧多出计入 removed；changed 按可靠配对后发生语义变化的记录计数，同一记录多个字段变化计一次。新增或删除整个组时按该组一处计算，其子记录不重复累计。
+
+## 语义指纹
+
+`fingerprint INPUT` 计算独立于字典排列、索引编号和编码格式的分层语义指纹。它先把每张字典完全解析成内容，再把同层记录排序为多重集合，规范化编码后做 SHA-256：
+
+~~~sh
+otelprof fingerprint fixtures/a.pb
+# Algorithm: SHA-256
+# Fingerprint version: 1
+# Grouping: strict
+# Resources: 1
+# Profiles: 1
+# Samples: N
+# Semantic fingerprint: <64 hex chars>
+otelprof fingerprint fixtures/a.pb --relaxed-groups
+~~~
+
+- 相同输入重复计算得到相同指纹；Protobuf 与 ProtoJSON 语义相同时指纹一致；字典重编号、合法同层重排、字典无损压缩后指纹不变。
+- 采样值、调用栈顺序、属性语义绑定等任何语义变化都会改变指纹。
+- 指纹是便宜的判异预言：绝对等价仍由 `verify` 的结构化核验保证，不因哈希碰撞产生错误等价判定。
+- 公开 Library API：`@profiles.fingerprint(request, relaxed~=...)`。
 
 ## 字典压缩
 
@@ -89,7 +112,7 @@ otelprof verify fixtures/a.pb fixtures/b.pb \
 
 ## 嵌入 MoonBit
 
-下游模块声明依赖 `cyz/otelprof@0.4.0`，包中使用 `import { "cyz/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码、核验并对比。
+下游模块声明依赖 `cyz/otelprof@0.8.0`，包中使用 `import { "cyz/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码、核验并对比。
 
 ~~~moonbit
 let a = @profiles.decode(bytes_a, Protobuf)

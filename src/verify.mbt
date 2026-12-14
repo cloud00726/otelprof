@@ -312,6 +312,8 @@ fn[K : Hash + Eq] pair_unique(
   expected : Array[Record],
   actual : Array[Record],
   key : (Record) -> K?,
+  reliable_source : Map[K, Array[Int32]],
+  reliable_candidate : Map[K, Array[Int32]],
   counts : Counts?,
 ) -> (Array[Record], Array[Record]) {
   if expected.is_empty() || actual.is_empty() {
@@ -325,6 +327,8 @@ fn[K : Hash + Eq] pair_unique(
     if key(source) is Some(value) &&
       source_keys.get(value) is Some([_]) &&
       candidate_keys.get(value) is Some([i]) &&
+      reliable_source.get(value) is Some([_]) &&
+      reliable_candidate.get(value) is Some([_]) &&
       profile_identity(source) == profile_identity(actual[i]) {
       let candidate = actual[i]
       used[i] = true
@@ -333,14 +337,16 @@ fn[K : Hash + Eq] pair_unique(
           Some(counted) => counted.changed += 1
           None => ()
         }
-        difference(
-          findings,
-          source,
-          candidate,
-          "",
-          (source.detail)(),
-          (candidate.detail)(),
-        )
+        if !findings.full() {
+          difference(
+            findings,
+            source,
+            candidate,
+            "",
+            (source.detail)(),
+            (candidate.detail)(),
+          )
+        }
       }
       compare_records(findings, source.children, candidate.children, counts)
     } else {
@@ -388,69 +394,78 @@ fn compare_records(
         Some(counted) => counted.added += 1
         None => ()
       }
-      findings.add({
-        severity: "error",
-        code: "duplicate_record",
-        path: record.path,
-        message: "extra occurrence of an expected \{record.kind}",
-        source: Some(expected[indices[0]].path),
-        candidate: Some(record.path),
-        expected: None,
-        actual: Some((record.detail)()),
+      findings.add_lazy("error", fn() {
+        {
+          severity: "error",
+          code: "duplicate_record",
+          path: record.path,
+          message: "extra occurrence of an expected \{record.kind}",
+          source: Some(expected[indices[0]].path),
+          candidate: Some(record.path),
+          expected: None,
+          actual: Some((record.detail)()),
+        }
       })
     } else {
       extra.push(record)
     }
   }
-  // Count IDs before exact matches are removed. A repeated ID must not
-  // become a reliable anchor solely because one occurrence matched exactly.
+  // Count identities before exact matches are removed. A repeated identity
+  // must not become a reliable anchor solely because one occurrence matched
+  // exactly: only identities that occur exactly once on *both* sides are
+  // reliable anchors for a "changed" pairing. Everything else is classified
+  // symmetrically as removed (expected) or added (candidate).
   let source_ids = buckets(expected, profile_identity)
   let candidate_ids = buckets(actual, profile_identity)
+  let source_values = buckets(expected, record => {
+    Some(record.values.stringify())
+  })
+  let candidate_values = buckets(actual, record => {
+    Some(record.values.stringify())
+  })
+  let source_child = buckets(expected, child_identity)
+  let candidate_child = buckets(actual, child_identity)
+  let source_obs = buckets(expected, sample_observations)
+  let candidate_obs = buckets(actual, sample_observations)
+  let source_ctx = buckets(expected, sample_context)
+  let candidate_ctx = buckets(actual, sample_context)
   let (missing, extra) = pair_unique(
-    findings,
-    missing,
-    extra,
-    record => {
-      if profile_identity(record) is Some(id) &&
-        source_ids.get(id) is Some([_]) &&
-        candidate_ids.get(id) is Some([_]) {
-        Some(id)
-      } else {
-        None
-      }
-    },
-    counts,
+    findings, missing, extra, profile_identity, source_ids, candidate_ids, counts,
   )
   let (missing, extra) = pair_unique(
     findings,
     missing,
     extra,
     record => Some(record.values.stringify()),
+    source_values,
+    candidate_values,
     counts,
   )
   let (missing, extra) = pair_unique(
-    findings, missing, extra, child_identity, counts,
+    findings, missing, extra, child_identity, source_child, candidate_child, counts,
   )
   let (missing, extra) = pair_unique(
-    findings, missing, extra, sample_observations, counts,
+    findings, missing, extra, sample_observations, source_obs, candidate_obs, counts,
   )
   let (residual, extra) = pair_unique(
-    findings, missing, extra, sample_context, counts,
+    findings, missing, extra, sample_context, source_ctx, candidate_ctx, counts,
   )
   for record in residual {
     match counts {
       Some(counted) => counted.removed += 1
       None => ()
     }
-    findings.add({
-      severity: "error",
-      code: "missing_record",
-      path: record.path,
-      message: "missing \{record.kind} occurrence",
-      source: Some(record.path),
-      candidate: None,
-      expected: Some((record.detail)()),
-      actual: None,
+    findings.add_lazy("error", fn() {
+      {
+        severity: "error",
+        code: "missing_record",
+        path: record.path,
+        message: "missing \{record.kind} occurrence",
+        source: Some(record.path),
+        candidate: None,
+        expected: Some((record.detail)()),
+        actual: None,
+      }
     })
   }
   for record in extra {
@@ -458,15 +473,17 @@ fn compare_records(
       Some(counted) => counted.added += 1
       None => ()
     }
-    findings.add({
-      severity: "error",
-      code: "added_record",
-      path: record.path,
-      message: "unexpected \{record.kind} occurrence",
-      source: None,
-      candidate: Some(record.path),
-      expected: None,
-      actual: Some((record.detail)()),
+    findings.add_lazy("error", fn() {
+      {
+        severity: "error",
+        code: "added_record",
+        path: record.path,
+        message: "unexpected \{record.kind} occurrence",
+        source: None,
+        candidate: Some(record.path),
+        expected: None,
+        actual: Some((record.detail)()),
+      }
     })
   }
 }

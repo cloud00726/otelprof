@@ -240,3 +240,42 @@ test "diff strict grouping sees empty groups that relaxed grouping ignores" {
   assert_true(relaxed.equal)
   assert_eq(relaxed.added + relaxed.removed + relaxed.changed, 0)
 }
+
+///|
+fn two_sample_fixture(a : Int32, b : Int32) -> Export raise ProfileError {
+  let json =
+    $|{"dictionary":{"stringTable":["","key","cpu","ns"],"attributeTable":[{},{"keyStrindex":1,"value":{}}],"mappingTable":[{}],"functionTable":[{},{"nameStrindex":2}],"linkTable":[{}],"locationTable":[{},{"lines":[{"functionIndex":1}]}],"stackTable":[{},{"locationIndices":[1]}]},"resourceProfiles":[{"scopeProfiles":[{"profiles":[{"sampleType":{"typeStrindex":2,"unitStrindex":3},"samples":[{"stackIndex":1,"values":[\{a}]},{"stackIndex":1,"values":[\{b}]}]}]}]}]}
+  decode(@utf8.encode(json), ProtoJson)
+}
+
+///|
+/// The regression from the v0.4.0 diff: exchanging the inputs must not flip the
+/// classification. A=[1,2], B=[1,1] shares one exact occurrence; the remaining
+/// duplicate context is a multiplicity difference, not a "changed" record.
+test "diff is symmetric for duplicate samples" {
+  let a = two_sample_fixture(1, 2)
+  let b = two_sample_fixture(1, 1)
+  let ab = diff(a, b)
+  let ba = diff(b, a)
+  assert_eq(ab.added, 1)
+  assert_eq(ab.removed, 1)
+  assert_eq(ab.changed, 0)
+  assert_eq(ba.added, 1)
+  assert_eq(ba.removed, 1)
+  assert_eq(ba.changed, 0)
+}
+
+///|
+test "fingerprint is stable across formats and detects semantic change" {
+  let a = two_sample_fixture(1, 2)
+  // Deterministic on the same input.
+  assert_eq(fingerprint(a), fingerprint(a))
+  // Protobuf and ProtoJSON round-trips share the same digest.
+  let pb = decode(encode(a, Protobuf), Protobuf)
+  let json = decode(encode(a, ProtoJson), ProtoJson)
+  assert_eq(fingerprint(a), fingerprint(pb))
+  assert_eq(fingerprint(a), fingerprint(json))
+  // A semantic change (sample value) changes the digest.
+  let b = two_sample_fixture(1, 1)
+  assert_false(fingerprint(a) == fingerprint(b))
+}

@@ -1,6 +1,6 @@
 name = "cyz/otelprof"
 
-version = "0.4.0"
+version = "0.8.0"
 
 import {
   "moonbit-community/opentelemetry@0.2.0",

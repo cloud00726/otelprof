@@ -15,11 +15,15 @@ pub fn diff(Export, Export, strict_grouping? : Bool, limits? : Limits, max_diagn
 
 pub fn encode(Export, Format) -> Bytes raise ProfileError
 
+pub fn fingerprint(Export, relaxed? : Bool) -> String
+
 pub fn inspect(Export, sample? : SamplePath, limits? : Limits, path? : String) -> Inspection raise ProfileError
 
 pub fn merge(Array[Export], limits? : Limits, max_diagnostic_bytes? : Int64) -> MergeResult
 
 pub let protocol_baseline : String
+
+pub fn sha256_hex(Bytes) -> String
 
 pub fn statistics(Export) -> Statistics
 
@@ -83,6 +87,8 @@ pub struct Findings {
   mut omitted : Int32
 }
 pub fn Findings::add(Self, Diagnostic) -> Unit
+pub fn Findings::add_lazy(Self, String, () -> Diagnostic) -> Unit
+pub fn Findings::full(Self) -> Bool
 pub fn Findings::merge(Self, Validation) -> Unit
 pub fn Findings::new(limits? : Limits, max_diagnostic_bytes? : Int64) -> Self
 pub fn Findings::result(Self) -> Validation

@@ -154,6 +154,63 @@ pub fn Findings::add(self : Findings, item : Diagnostic) -> Unit {
 }
 
 ///|
+/// Add a diagnostic lazily: `make` runs only when the item can still be
+/// retained.  The count and byte budgets are pre-checked with the severity so
+/// that, once the budget is exhausted (and no warning can be evicted in favour
+/// of an error), the expensive `detail` expansion inside `make` is skipped
+/// entirely and the occurrence is only counted as omitted.
+pub fn Findings::add_lazy(
+  self : Findings,
+  severity : String,
+  make : () -> Diagnostic,
+) -> Unit {
+  let error = severity == "error"
+  if error {
+    self.valid = false
+  }
+  let warning = if error {
+    self.items.search_by(existing => existing.severity == "warning")
+  } else {
+    None
+  }
+  if self.items.length() >= self.limit && warning is None {
+    self.omitted += 1
+    return
+  }
+  if self.used >= self.byte_limit && warning is None {
+    self.omitted += 1
+    return
+  }
+  let item = make()
+  let size = @utf8.encode(Json(item).stringify()).length().to_int64()
+  if warning is Some(i) &&
+    (self.items.length() >= self.limit || size > self.byte_limit - self.used) &&
+    size <= self.byte_limit - self.used + self.sizes[i] {
+    let _ = self.items.remove(i)
+    self.used -= self.sizes.remove(i)
+    self.omitted += 1
+  }
+  if self.items.length() < self.limit && size <= self.byte_limit - self.used {
+    self.items.push(item)
+    self.sizes.push(size)
+    self.used += size
+  } else {
+    self.omitted += 1
+  }
+}
+
+///|
+/// Conservative "no error diagnostic can possibly be retained" predicate, used
+/// to skip the expensive full-dictionary expansion for a whole record.  An
+/// error can evict a warning to reclaim either budget, so it is only full when
+/// no warning remains and at least one budget is exhausted.
+pub fn Findings::full(self : Findings) -> Bool {
+  let has_warning = self.items.any(item => item.severity == "warning")
+  !has_warning &&
+  (self.items.length() >= self.limit || self.used >= self.byte_limit)
+}
+
+///|
 /// Merge a Validation result into this diagnostic collector.
 pub fn Findings::merge(self : Findings, validation : Validation) -> Unit {
   for item in validation.diagnostics {

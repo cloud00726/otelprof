@@ -201,6 +201,28 @@ fn int_of(stats : Map[String, Json], name : String) -> Int32 {
 }
 
 ///|
+fn text_of(stats : Map[String, Json], name : String) -> String {
+  match stats.get(name) {
+    Some(String(text)) => text
+    Some(Number(n, ..)) => n.to_int().to_string()
+    Some(value) => value.stringify()
+    None => ""
+  }
+}
+
+///|
+/// Fingerprint text output: the canonical metadata followed by the digest.
+fn Report::fingerprint_summary(self : Report) -> String {
+  "Algorithm: \{text_of(self.statistics, "algorithm")}\n" +
+  "Fingerprint version: \{text_of(self.statistics, "version")}\n" +
+  "Grouping: \{text_of(self.statistics, "grouping")}\n" +
+  "Resources: \{text_of(self.statistics, "resources")}\n" +
+  "Profiles: \{text_of(self.statistics, "profiles")}\n" +
+  "Samples: \{text_of(self.statistics, "samples")}\n" +
+  "Semantic fingerprint: \{text_of(self.statistics, "digest")}\n"
+}
+
+///|
 /// Diff text output for terminals and CI logs: verdict and full counts first,
 /// specific differences follow on stderr via print_diagnostics.
 fn Report::diff_summary(self : Report) -> String {

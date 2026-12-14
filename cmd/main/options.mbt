@@ -1,5 +1,5 @@
 ///|
-let cli_version : String = "0.4.0"
+let cli_version : String = "0.8.0"
 
 ///|
 let usage : String =
@@ -9,6 +9,7 @@ let usage : String =
   #|otelprof compact INPUT --output FILE [--output-format pb|json]
   #|otelprof verify INPUT... --candidate FILE [--candidate-format pb|json] [--relaxed-groups]
   #|otelprof diff BEFORE AFTER [--candidate-format pb|json] [--relaxed-groups]
+  #|otelprof fingerprint INPUT [--relaxed-groups]
   #|
   #|Common: --format auto|pb|json    --report FILE    --json    -h, --help    -V, --version
   #|        --max-input-bytes N    --max-dictionary-entries N    --max-diagnostics N
@@ -117,9 +118,9 @@ fn budget(
 fn parse(args : Array[String]) -> Options raise CliError {
   guard args.length() > 1 else { raise Usage("expected a command") }
   let operation = args[1]
-  guard ["inspect", "validate", "merge", "verify", "compact", "diff"].contains(
-    operation,
-  ) else {
+  guard [
+    "inspect", "validate", "merge", "verify", "compact", "diff", "fingerprint",
+  ].contains(operation) else {
     raise Usage("unknown command \{operation}")
   }
   let inputs : Array[String] = []
@@ -155,8 +156,9 @@ fn parse(args : Array[String]) -> Options raise CliError {
       "--candidate" if operation == "verify" => true
       "--candidate-format" if operation == "verify" || operation == "diff" =>
         true
-      "--relaxed-groups" if operation == "verify" || operation == "diff" =>
-        false
+      "--relaxed-groups" if operation == "verify" ||
+        operation == "diff" ||
+        operation == "fingerprint" => false
       _ => raise Usage("unexpected option \{arg} for \{operation}")
     }
     if takes_value {
@@ -175,7 +177,12 @@ fn parse(args : Array[String]) -> Options raise CliError {
   if operation == "diff" && inputs.length() != 2 {
     raise Usage("diff requires exactly two input files (BEFORE AFTER)")
   }
-  if (operation == "inspect" || operation == "compact") && inputs.length() != 1 {
+  if (
+      operation == "inspect" ||
+      operation == "compact" ||
+      operation == "fingerprint"
+    ) &&
+    inputs.length() != 1 {
     raise Usage("\{operation} requires one input file")
   }
   if (operation == "merge" || operation == "compact") &&

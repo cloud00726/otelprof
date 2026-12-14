@@ -210,6 +210,24 @@ async fn execute(options : Options, report : Report) -> Unit {
         passthrough?,
       )
     }
+    "fingerprint" => {
+      let request = inputs[0]
+      let stats = @profiles.statistics(request)
+      let digest = @profiles.fingerprint(request, relaxed=!options.strict)
+      report.statistics["algorithm"] = Json("SHA-256")
+      report.statistics["version"] = Json(1)
+      report.statistics["grouping"] = Json(
+        if options.strict {
+          "strict"
+        } else {
+          "relaxed"
+        },
+      )
+      report.statistics["resources"] = Json(stats.resources)
+      report.statistics["profiles"] = Json(stats.profiles)
+      report.statistics["samples"] = Json(stats.samples)
+      report.statistics["digest"] = Json(digest)
+    }
     _ => ()
   }
 }
