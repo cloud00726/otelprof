@@ -60,7 +60,7 @@ fn mutate(values : Array[Int32], rng : Rng, n : Int32) -> Array[Int32] {
 /// Every seed checks that exchanging the inputs preserves `changed` and swaps
 /// `added`/`removed`, and that the self-diff is always equal.
 test "property: symmetric diff over random duplicate samples" {
-  for seed in 0..<200 {
+  for seed in 0..<1000 {
     let rng = Rng::new(seed.to_int64())
     let size = 1 + seed % 6
     let base : Array[Int32] = []
@@ -85,7 +85,7 @@ test "property: symmetric diff over random duplicate samples" {
 ///|
 /// Random round-trips preserve semantics across both wire formats.
 test "property: decode(encode(A)) preserves semantics" {
-  for seed in 0..<100 {
+  for seed in 0..<500 {
     let rng = Rng::new((seed * 7).to_int64())
     let size = 1 + seed % 5
     let values : Array[Int32] = []
@@ -105,7 +105,7 @@ test "property: decode(encode(A)) preserves semantics" {
 ///|
 /// Compact is semantics-preserving and idempotent.
 test "property: compact preserves semantics and is idempotent" {
-  for seed in 0..<100 {
+  for seed in 0..<500 {
     let rng = Rng::new((seed * 3).to_int64())
     let size = 1 + seed % 5
     let values : Array[Int32] = []
@@ -125,4 +125,17 @@ test "property: compact preserves semantics and is idempotent" {
     assert_true(verify_merge([request], second).valid)
     assert_eq(fingerprint(request), fingerprint(second))
   }
+}
+
+///|
+/// Samples are a multiset at their level: reordering them must not change
+/// verify's verdict nor the fingerprint.
+test "fingerprint and verify are invariant to sample reordering" {
+  let a = samples_fixture([1, 2, 3])
+  let b = samples_fixture([3, 1, 2])
+  assert_true(verify_merge([a], b).valid)
+  assert_eq(fingerprint(a), fingerprint(b))
+  // But the stack order is ordered: changing a value changes the fingerprint.
+  let c = samples_fixture([1, 2, 4])
+  assert_false(fingerprint(a) == fingerprint(c))
 }

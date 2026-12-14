@@ -143,9 +143,33 @@ fn resolved_members(request : Export, relaxed : Bool) -> Array[Json] {
 }
 
 ///|
+/// Sort the unordered container arrays (scopeProfiles, profiles, samples) that
+/// `verify` treats as multisets, so a same-level reordering never changes the
+/// fingerprint. Ordered leaf data (stack frames, value columns, timestamps)
+/// keeps its order.
+fn sort_containers(json : Json) -> Json {
+  match json {
+    Object(obj) => {
+      let out : Map[String, Json] = Map([])
+      for key, value in obj {
+        let processed = match key {
+          "scopeProfiles" | "profiles" | "samples" =>
+            Json::array(sorted_values(array(value).map(sort_containers)))
+          _ => sort_containers(value)
+        }
+        out[key] = processed
+      }
+      Json::object(out)
+    }
+    Array(items) => Json::array(items.map(sort_containers))
+    _ => json
+  }
+}
+
+///|
 /// Compute the semantic fingerprint of an export.
 pub fn fingerprint(request : Export, relaxed~ : Bool = false) -> String {
-  let members = resolved_members(request, relaxed)
+  let members = resolved_members(request, relaxed).map(sort_containers)
   let encoded = members.map(canonical_bytes)
   encoded.sort_by(compare_bytes)
   let buf : Array[Byte] = []
