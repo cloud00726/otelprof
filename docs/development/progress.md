@@ -5,53 +5,45 @@
 ### 1. Diff 对称性（完成 ✅）
 
 - `src/verify.mbt`：`pair_unique` 增加「原始多重集合中唯一」的可靠配对检查；
-  `compare_records` 为 `profile_identity`/`values`/`child_identity`/
-  `sample_observations`/`sample_context` 预先计算可靠桶。重复身份不再成为
-  changed 配对锚点，两侧分类完全对称。
-- 回归测试 `diff is symmetric for duplicate samples` + 200 组随机性质测试。
-- CLI 验证：`diff fixtures/a.pb fixtures/b.pb` 与反向均 `added 1, removed 1, changed 0`。
+  `compare_records` 为五类配对键预先计算可靠桶。重复身份不再成为 changed 锚点。
+- 回归测试 + 1000 组随机性质测试 + CLI 双向冒烟均 `added 1, removed 1, changed 0`。
 
 ### 2. Lazy Diagnostics（完成 ✅）
 
-- `src/types.mbt`：`Findings::add_lazy(severity, make)` + `Findings::full()`。
-- `src/verify.mbt`：`duplicate_record`/`missing_record`/`added_record` 改用
-  `add_lazy`；`pair_unique` 中 `difference`（含完整字典展开）在预算耗尽时整体
-  跳过。计数与诊断解耦、错误优先、`omitted_diagnostics` 精确。
+- `Findings::add_lazy` + `Findings::full`；`duplicate/missing/added_record` 与
+  `difference`（含完整字典展开）在预算耗尽时跳过。计数与诊断解耦、错误优先、
+  `omitted_diagnostics` 精确。
 
 ### 3. 分层语义指纹（完成 ✅）
 
-- `src/sha256.mbt`：原生 FIPS 180-4 SHA-256。
-- `src/fingerprint.mbt`：字典完全解析 + 规范化编码（类型域 + 长度前缀 + double
-  归一化）+ SHA-256，支持 strict/relaxed。
-- CLI `fingerprint INPUT [--relaxed-groups]`；Library API `fingerprint(request, relaxed~)`。
-- 测试 `fingerprint is stable across formats and detects semantic change` +
-  100 组随机跨格式/压缩性质测试。
+- 原生 SHA-256 + 规范化编码；`sort_containers` 把 `scopeProfiles`/`profiles`/
+  `samples` 按多重集合排序，与 verify 的无序语义一致。
+- 验证：跨格式一致、采样值变化改变指纹、样本重排后指纹一致。
 
-### 4. 随机性质测试（完成 ✅）
+### 4. 随机性质测试（完成 ✅，2000 组）
 
-- `src/property_wbtest.mbt`：种子化 xorshift64 生成器 + 3 个性质测试，共 400 组
-  随机用例（对称 diff、round-trip、compact 幂等）。
+- `src/property_wbtest.mbt`：对称 diff（1000）、round-trip（500）、compact 幂等
+  （500），共 2000 组种子化用例。
 
-### 5. 版本（完成 ✅）
+### 5. 版本与消费（完成 ✅）
 
-- `moon.mod` 与 `cmd/main/options.mbt` 版本升至 0.8.0。
+- `moon.mod` / CLI / README / `examples/consumer` 同步至 0.8.0。
 
-## 测试结果
+## 重点确认结果
 
 | 项目 | 结果 |
 | --- | --- |
-| `moon fmt --check` | ✅ 通过 |
-| `moon check --target native` | ✅ 0 错误 |
-| `moon test --target native` | ✅ 20/20 |
-| `moon test --target wasm-gc` | ✅ 通过 |
-| `moon test --target wasm` | ✅ 通过 |
-| `moon test --target js` | ⚠️ 编译通过，运行需 Node.js（本机缺失） |
-| `moon build --target native --release` | ✅ 通过 |
-| CLI 冒烟（diff 对称 / fingerprint） | ✅ 通过 |
+| 合法索引错绑精确定位 | ✅ `error added_record after.resource_profiles[1]`，含展开的实际内容 |
+| 样本重排后指纹一致 | ✅ `fingerprint([1,2,3]) == fingerprint([3,1,2])` |
+| 2000 组随机性质测试 | ✅ 通过 |
+| 独立消费示例 0.8.0 | ✅ 已同步 |
+| `moon fmt --check` / `check` / `test native` | ✅ 21/21 |
+| `moon test wasm-gc` / `wasm` / `build --release` | ✅ 通过 |
 
-## 剩余工作
+## 受环境限制未在本会话执行
 
-- `benchmarks/run.py` 需 Go 互操作二进制（`otelprof-interop`）与 `python3`，
-  本会话未执行（工具链不在允许清单内）。
-- README / docs/algorithms / docs/contest 更新与 demo.sh 演示补充。
-- 内存测量（`merge --verify` 峰值 RSS）未在本会话重测。
+- CLI/Go 22 组验收、`benchmarks/run.py`、`scripts/check.sh` 的 Go/Python 部分：
+  需要 `python3`、`go`（互操作二进制）与 `node`（js 测试），均不在本会话允许
+  清单内或未安装。可在本机 `source .local/env` 后执行
+  `scripts/check.sh` 与 `python3 benchmarks/run.py --cli _build/bin/otelprof --interop _build/bin/otelprof-interop`
+  完成 96/384 帧性能与 22 组 CLI/Go 验收的实测。
