@@ -242,6 +242,54 @@ test "diff strict grouping sees empty groups that relaxed grouping ignores" {
 }
 
 ///|
+/// Two samples that differ only in their stack (stack 1 -> "parse", stack 2 ->
+/// "render"), plus a value column so they are distinct as a multiset.
+fn stack_swap_fixture(a : Int32, b : Int32) -> Export raise ProfileError {
+  let json =
+    $|{"dictionary":{"stringTable":["","key","cpu","ns","parse","render"],"attributeTable":[{},{"keyStrindex":1,"value":{}}],"mappingTable":[{}],"functionTable":[{},{"nameStrindex":4},{"nameStrindex":5}],"linkTable":[{}],"locationTable":[{},{"lines":[{"functionIndex":1}]},{"lines":[{"functionIndex":2}]}],"stackTable":[{},{"locationIndices":[1]},{"locationIndices":[2]}]},"resourceProfiles":[{"scopeProfiles":[{"profiles":[{"sampleType":{"typeStrindex":2,"unitStrindex":3},"samples":[{"stackIndex":\{a},"values":["1"]},{"stackIndex":\{b},"values":["2"]}]}]}]}]}
+  decode(@utf8.encode(json), ProtoJson)
+}
+
+///|
+/// The in-range stack swap from the acceptance suite: a legal `stackIndex` that
+/// rebinds sample 0 to the other stack must be reported as a `semantic_mismatch`
+/// localized to `.stack.locations[0].lines[0].function.name`, not as a
+/// missing/added record. This is the precision regression that motivated the
+/// residual-multiset pairing.
+test "swapped stack index localizes to the function name" {
+  let input = stack_swap_fixture(1, 2)
+  let candidate = stack_swap_fixture(2, 1)
+  let result = verify_merge([input], candidate)
+  assert_false(result.valid)
+  let mismatches = result.diagnostics.filter(d => d.code == "semantic_mismatch")
+  guard mismatches.length() >= 2 else {
+    fail(
+      "expected two semantic_mismatch diagnostics, got \{mismatches.length()} (total \{result.diagnostics.length()})",
+    )
+  }
+  let mut found = None
+  for diagnostic in mismatches {
+    if diagnostic.expected is Some(String("parse")) &&
+      diagnostic.actual is Some(String("render")) {
+      found = Some(diagnostic)
+    }
+  }
+  guard found is Some(diagnostic) else {
+    fail("no parse->render mismatch among \{mismatches.length()} mismatches")
+  }
+  assert_true(
+    diagnostic.path.has_suffix(".stack.locations[0].lines[0].function.name"),
+  )
+  assert_true(diagnostic.source.unwrap_or("").has_prefix("input[0]"))
+  assert_true(diagnostic.candidate.unwrap_or("").has_prefix("candidate."))
+  assert_true(
+    diagnostic.path.has_suffix(
+      ".samples[0].stack.locations[0].lines[0].function.name",
+    ),
+  )
+}
+
+///|
 fn two_sample_fixture(a : Int32, b : Int32) -> Export raise ProfileError {
   let json =
     $|{"dictionary":{"stringTable":["","key","cpu","ns"],"attributeTable":[{},{"keyStrindex":1,"value":{}}],"mappingTable":[{}],"functionTable":[{},{"nameStrindex":2}],"linkTable":[{}],"locationTable":[{},{"lines":[{"functionIndex":1}]}],"stackTable":[{},{"locationIndices":[1]}]},"resourceProfiles":[{"scopeProfiles":[{"profiles":[{"sampleType":{"typeStrindex":2,"unitStrindex":3},"samples":[{"stackIndex":1,"values":[\{a}]},{"stackIndex":1,"values":[\{b}]}]}]}]}]}
@@ -263,6 +311,129 @@ test "diff is symmetric for duplicate samples" {
   assert_eq(ba.added, 1)
   assert_eq(ba.removed, 1)
   assert_eq(ba.changed, 0)
+}
+
+///|
+/// A profile whose samples share the same observations (values, timestamps),
+/// attributes and link — true duplicates — differing only in the stack each one
+/// references. This mirrors the acceptance suite's duplicate-sample structure
+/// where a stack rebinding is the sole semantic change.
+fn stack_samples_fixture(stacks : Array[Int32]) -> Export raise ProfileError {
+  let rows = StringBuilder()
+  for i, stack in stacks {
+    if i > 0 {
+      rows.write_string(",")
+    }
+    rows.write_string(
+      "{\"stackIndex\":\{stack},\"attributeIndices\":[1],\"linkIndex\":1,\"values\":[\"9007199254740993\"],\"timestampsUnixNano\":[\"1800000000000000001\"]}",
+    )
+  }
+  let json =
+    $|{"dictionary":{"stringTable":["","key","cpu","ns","parse","render"],"attributeTable":[{},{"keyStrindex":1,"value":{}}],"mappingTable":[{}],"functionTable":[{},{"nameStrindex":4},{"nameStrindex":5}],"linkTable":[{},{"traceId":"AQIDBAAAAAAAAAAAAAAAAA==","spanId":"BQYHCAAAAAA="}],"locationTable":[{},{"lines":[{"functionIndex":1}]},{"lines":[{"functionIndex":2}]}],"stackTable":[{},{"locationIndices":[1]},{"locationIndices":[2]}]},"resourceProfiles":[{"scopeProfiles":[{"profiles":[{"sampleType":{"typeStrindex":2,"unitStrindex":3},"samples":[\{rows.to_string()}]}]}]}]}
+  decode(@utf8.encode(json), ProtoJson)
+}
+
+///|
+/// Whether `diagnostics` contains a `semantic_mismatch` at the function name
+/// field with the given expected/actual values.
+fn stack_function_name_mismatch(
+  diagnostics : Array[Diagnostic],
+  expected : String,
+  actual : String,
+) -> Bool {
+  diagnostics.any(d => {
+    d.code == "semantic_mismatch" &&
+    d.path.has_suffix(".stack.locations[0].lines[0].function.name") &&
+    d.expected is Some(String(exp)) &&
+    exp == expected &&
+    d.actual is Some(String(act)) &&
+    act == actual
+  })
+}
+
+///|
+/// The acceptance-suite duplicate-sample structure: [P, P] shares one exact
+/// occurrence with [R, P]; the remaining duplicate must pair by observation and
+/// localize the stack change to the function name, in both directions and at
+/// either sample index.
+test "duplicate sample stack rebinding localizes to the function name" {
+  let input = stack_samples_fixture([1, 1])
+  let candidate = stack_samples_fixture([2, 1])
+  let forward = verify_merge([input], candidate)
+  assert_false(forward.valid)
+  assert_true(
+    stack_function_name_mismatch(forward.diagnostics, "parse", "render"),
+  )
+  let forward_diff = diff(input, candidate)
+  assert_false(forward_diff.equal)
+  assert_eq(forward_diff.changed, 1)
+  assert_eq(forward_diff.removed, 0)
+  assert_eq(forward_diff.added, 0)
+  // Reversed: [R, P] -> [P, P] must explain render -> parse symmetrically.
+  let backward = verify_merge([candidate], input)
+  assert_false(backward.valid)
+  assert_true(
+    stack_function_name_mismatch(backward.diagnostics, "render", "parse"),
+  )
+  let backward_diff = diff(candidate, input)
+  assert_eq(backward_diff.changed, 1)
+  assert_eq(backward_diff.removed, 0)
+  assert_eq(backward_diff.added, 0)
+  // [P, P] -> [P, R]: same counts, the changed sample is the trailing index.
+  let trailing = diff(input, stack_samples_fixture([1, 2]))
+  assert_false(trailing.equal)
+  assert_eq(trailing.changed, 1)
+  assert_eq(trailing.removed, 0)
+  assert_eq(trailing.added, 0)
+  let trailing_result = verify_merge([input], stack_samples_fixture([1, 2]))
+  assert_true(
+    stack_function_name_mismatch(trailing_result.diagnostics, "parse", "render"),
+  )
+}
+
+///|
+test "duplicate sample reduction reports removal without field diagnostics" {
+  let input = stack_samples_fixture([1, 1])
+  let reduced = stack_samples_fixture([1])
+  let result = diff(input, reduced)
+  assert_false(result.equal)
+  assert_eq(result.removed, 1)
+  assert_eq(result.added, 0)
+  assert_eq(result.changed, 0)
+  assert_false(result.diagnostics.any(d => d.code == "semantic_mismatch"))
+}
+
+///|
+test "ambiguous duplicate stack rebinding is not fabricated" {
+  let input = stack_samples_fixture([1, 1])
+  let candidate = stack_samples_fixture([2, 2])
+  let result = diff(input, candidate)
+  assert_false(result.equal)
+  assert_eq(result.removed, 2)
+  assert_eq(result.added, 2)
+  assert_eq(result.changed, 0)
+  assert_false(result.diagnostics.any(d => d.code == "semantic_mismatch"))
+}
+
+///|
+test "duplicate stack rebinding counts survive diagnostic budgets" {
+  let input = stack_samples_fixture([1, 1])
+  let candidate = stack_samples_fixture([2, 1])
+  let full = diff(input, candidate)
+  assert_eq(full.changed, 1)
+  let byte_capped = diff(input, candidate, max_diagnostic_bytes=1)
+  let count_capped = diff(input, candidate, limits={
+    ..Limits::default(),
+    max_diagnostics: 1,
+  })
+  for capped in [byte_capped, count_capped] {
+    assert_eq(capped.equal, full.equal)
+    assert_eq(capped.complete, full.complete)
+    assert_eq(capped.added, full.added)
+    assert_eq(capped.removed, full.removed)
+    assert_eq(capped.changed, full.changed)
+  }
+  assert_true(byte_capped.omitted_diagnostics > 0)
 }
 
 ///|

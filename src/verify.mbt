@@ -312,8 +312,6 @@ fn[K : Hash + Eq] pair_unique(
   expected : Array[Record],
   actual : Array[Record],
   key : (Record) -> K?,
-  reliable_source : Map[K, Array[Int32]],
-  reliable_candidate : Map[K, Array[Int32]],
   counts : Counts?,
 ) -> (Array[Record], Array[Record]) {
   if expected.is_empty() || actual.is_empty() {
@@ -327,8 +325,6 @@ fn[K : Hash + Eq] pair_unique(
     if key(source) is Some(value) &&
       source_keys.get(value) is Some([_]) &&
       candidate_keys.get(value) is Some([i]) &&
-      reliable_source.get(value) is Some([_]) &&
-      reliable_candidate.get(value) is Some([_]) &&
       profile_identity(source) == profile_identity(actual[i]) {
       let candidate = actual[i]
       used[i] = true
@@ -384,11 +380,33 @@ fn compare_records(
   // The exact multiset decides the verdict. Pairing only explains differences.
   findings.valid = false
   let expected_keys = buckets(expected, record => Some(record.key))
-  let extra : Array[Record] = []
+  // Raw unmatched candidate records, before duplicate classification.
+  let unmatched : Array[Record] = []
   for i, record in actual {
-    if used[i] {
-      continue
+    if !used[i] {
+      unmatched.push(record)
     }
+  }
+  // Pair samples with a unique shared observation (values + timestamps) before
+  // classifying residual multiplicity: a duplicate sample whose stack was
+  // rebound (observations unchanged) still receives field-level localization
+  // instead of being reported as a plain missing/added occurrence.
+  let (missing, unmatched) = pair_unique(
+    findings, missing, unmatched, sample_observations, counts,
+  )
+  // Count identities before exact matches are removed. A repeated Profile ID
+  // must not become a reliable anchor solely because one occurrence matched
+  // exactly, so IDs require unique occurrence on both *full* sides. Values,
+  // child identity, observations and context only need to be unique within the
+  // residual multiset (after exact matches and duplicate excess are removed),
+  // which preserves precise field-level localization for a swapped stack.
+  let source_ids = buckets(expected, profile_identity)
+  let candidate_ids = buckets(actual, profile_identity)
+  // Symmetric extra-duplicate classification: a full-identity key present on
+  // both sides with different multiplicity is an extra occurrence, not a
+  // changed pair. Source-side excess -> removed, candidate-side excess -> added.
+  let extra : Array[Record] = []
+  for record in unmatched {
     if expected_keys.get(record.key) is Some(indices) {
       match counts {
         Some(counted) => counted.added += 1
@@ -410,45 +428,57 @@ fn compare_records(
       extra.push(record)
     }
   }
-  // Count identities before exact matches are removed. A repeated identity
-  // must not become a reliable anchor solely because one occurrence matched
-  // exactly: only identities that occur exactly once on *both* sides are
-  // reliable anchors for a "changed" pairing. Everything else is classified
-  // symmetrically as removed (expected) or added (candidate).
-  let source_ids = buckets(expected, profile_identity)
-  let candidate_ids = buckets(actual, profile_identity)
-  let source_values = buckets(expected, record => {
-    Some(record.values.stringify())
-  })
-  let candidate_values = buckets(actual, record => {
-    Some(record.values.stringify())
-  })
-  let source_child = buckets(expected, child_identity)
-  let candidate_child = buckets(actual, child_identity)
-  let source_obs = buckets(expected, sample_observations)
-  let candidate_obs = buckets(actual, sample_observations)
-  let source_ctx = buckets(expected, sample_context)
-  let candidate_ctx = buckets(actual, sample_context)
+  let actual_keys = buckets(actual, record => Some(record.key))
+  let pure_missing : Array[Record] = []
+  for record in missing {
+    if actual_keys.get(record.key) is Some(indices) {
+      match counts {
+        Some(counted) => counted.removed += 1
+        None => ()
+      }
+      findings.add_lazy("error", fn() {
+        {
+          severity: "error",
+          code: "missing_record",
+          path: record.path,
+          message: "missing \{record.kind} occurrence",
+          source: Some(record.path),
+          candidate: Some(actual[indices[0]].path),
+          expected: Some((record.detail)()),
+          actual: None,
+        }
+      })
+    } else {
+      pure_missing.push(record)
+    }
+  }
   let (missing, extra) = pair_unique(
-    findings, missing, extra, profile_identity, source_ids, candidate_ids, counts,
+    findings,
+    pure_missing,
+    extra,
+    record => {
+      if profile_identity(record) is Some(id) &&
+        source_ids.get(id) is Some([_]) &&
+        candidate_ids.get(id) is Some([_]) {
+        Some(id)
+      } else {
+        None
+      }
+    },
+    counts,
   )
   let (missing, extra) = pair_unique(
     findings,
     missing,
     extra,
     record => Some(record.values.stringify()),
-    source_values,
-    candidate_values,
     counts,
   )
   let (missing, extra) = pair_unique(
-    findings, missing, extra, child_identity, source_child, candidate_child, counts,
-  )
-  let (missing, extra) = pair_unique(
-    findings, missing, extra, sample_observations, source_obs, candidate_obs, counts,
+    findings, missing, extra, child_identity, counts,
   )
   let (residual, extra) = pair_unique(
-    findings, missing, extra, sample_context, source_ctx, candidate_ctx, counts,
+    findings, missing, extra, sample_context, counts,
   )
   for record in residual {
     match counts {

@@ -6,13 +6,21 @@
 
 在项目根目录运行 `scripts/demo.sh`，即可体验调用栈检查、合并后回读核验、结构合法的错绑候选和字典压缩。
 
-[项目结构与维护入口](docs/architecture.md) · [赛事申报书](docs/contest/项目申报书.md) · [验收记录](docs/acceptance.md)
+[项目结构与维护入口](docs/architecture.md) · [验收记录](docs/acceptance.md) · [开发环境](docs/development/environment.md) · [性能基准](docs/development/benchmarks.md) · [赛事申报书](docs/contest/项目申报书.md)
 
 ## 构建与运行
 
-使用 MoonBit 2026-11-26 工具链或兼容版本和 Native C 编译器。编译器可从 [MoonBit 官方安装页](https://www.moonbitlang.com/download) 安装，首次构建需要从 Mooncakes 取得依赖。协议范围见 [兼容说明](docs/compatibility.md)。
+运行已编译好的 Native CLI（`_build/bin/otelprof`）**不需要** Go、Python 或
+Node.js。从源码构建需要 MoonBit 2026-11-26 工具链（或兼容版本）和 Native C
+编译器；编译器可从 [MoonBit 官方安装页](https://www.moonbitlang.com/download)
+安装，首次构建需要从 Mooncakes 取得依赖。完整验收（含 Go 互操作、Python 集成
+验收与 JS 测试）的依赖见 [开发环境](docs/development/environment.md)。
+协议范围见 [兼容说明](docs/compatibility.md)。
+
+项目支持 `.local/` 下的本地工具链，加载脚本是 `scripts/env.sh`（以下命令从项目根目录执行）：
 
 ~~~sh
+. scripts/env.sh
 moon version --all
 moon update
 moon build --target native --release
@@ -139,14 +147,32 @@ guard compared.equal && compared.complete else {
 
 ## 复现验收
 
-需要 Go 1.26.4 和 Python 3。运行以下命令会执行格式、类型、核心测试、Native 编译、Go 互操作、CLI 回归、固定 schema 重生成、逐字段变异、真实采样、打包及独立消费检查。
+完整验收需要 Go、Python 3 和 Node.js（JS 后端测试）。先检查环境，再执行验收：
 
 ~~~sh
-scripts/check.sh
-python3 benchmarks/run.py \
-  --cli _build/bin/otelprof --interop _build/bin/otelprof-interop
+. scripts/env.sh
+scripts/check-env.sh       # 报告缺失依赖（缺失时返回非零）
+GOPROXY=off scripts/check.sh
 ~~~
 
-实际结果及测量条件见 [验收记录](docs/acceptance.md)。Go 样例生成器和采样转换器在 [interop/go](interop/go)，样例来源及再生成命令在 [fixtures](fixtures/README.md)。
+`scripts/check.sh` 依次执行环境检查、schema 一致性、格式、四个后端测试、Native
+构建、Go 互操作、22 组 CLI/Go 验收、79 字段变异、基准结构检查、打包与独立消费
+验证。快速模式（保留全部 MoonBit 检查，跳过 Go/Python/打包/消费）：
+
+~~~sh
+scripts/check.sh --quick
+~~~
+
+性能基准（默认 96 帧与 384 帧共享调用栈，3 次重复取中位数）：
+
+~~~sh
+python3 benchmarks/run.py \
+  --cli _build/bin/otelprof --interop _build/bin/otelprof-interop
+python3 -B -m tests.benchmark_checks   # 基准结构检查
+~~~
+
+实际结果及测量条件见 [验收记录](docs/acceptance.md)，性能说明见
+[性能基准](docs/development/benchmarks.md)。Go 样例生成器和采样转换器在
+[interop/go](interop/go)，样例来源及再生成命令在 [fixtures](fixtures/README.md)。
 
 许可证为 [Apache-2.0](LICENSE)。上游来源见 [第三方说明](docs/third-party.md)。

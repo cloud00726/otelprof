@@ -143,7 +143,7 @@ fn resolved_members(request : Export, relaxed : Bool) -> Array[Json] {
 }
 
 ///|
-/// Sort the unordered container arrays (scopeProfiles, profiles, samples) that
+/// Sort the unordered container arrays (scope_profiles, profiles, samples) that
 /// `verify` treats as multisets, so a same-level reordering never changes the
 /// fingerprint. Ordered leaf data (stack frames, value columns, timestamps)
 /// keeps its order.
@@ -153,7 +153,7 @@ fn sort_containers(json : Json) -> Json {
       let out : Map[String, Json] = Map([])
       for key, value in obj {
         let processed = match key {
-          "scopeProfiles" | "profiles" | "samples" =>
+          "scope_profiles" | "profiles" | "samples" =>
             Json::array(sorted_values(array(value).map(sort_containers)))
           _ => sort_containers(value)
         }

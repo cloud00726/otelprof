@@ -24,12 +24,14 @@
 ## 开发与评审
 
 ~~~sh
-scripts/demo.sh
-scripts/check.sh
+. scripts/env.sh                 # 工具链加载
+scripts/check-env.sh             # 环境检查
+scripts/check.sh                 # 完整验收（--quick 为快速模式）
 python3 benchmarks/run.py \
   --cli _build/bin/otelprof --interop _build/bin/otelprof-interop
+python3 -B -m tests.benchmark_checks   # 基准结构检查
 ~~~
 
 `scripts/demo.sh` 用交付样例验证正常合并、结构合法的错绑候选和压缩。需要运行单套集成测试时，从项目根目录运行 `python3 -B -m tests.acceptance` 或 `python3 -B -m tests.release_checks`，传入 `--cli` 与 `--interop`。
 
-协议语义与边界见 [兼容说明](compatibility.md)。实际命令、结果及性能条件见 [验收记录](acceptance.md)。依赖、固定 proto 和样例授权见 [第三方来源](third-party.md)。
+协议语义与边界见 [兼容说明](compatibility.md)。实际命令、结果及性能条件见 [验收记录](acceptance.md)。依赖、固定 proto 和样例授权见 [第三方来源](third-party.md)。开发环境见 [environment.md](development/environment.md)，性能基准见 [benchmarks.md](development/benchmarks.md)。

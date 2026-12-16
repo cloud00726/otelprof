@@ -1,5 +1,81 @@
 # 项目验收记录
 
+## 2026-12-16 · otelprof v0.8.0 复验
+
+macOS arm64，本地 MoonBit 0.1.20261126、Go 1.26.4、Python 3.9.6，通过 NODE_BIN 指定 Node.js v24.22.3。以下结果取代 12 月 15 日记录中的待复跑状态。
+
+| 项目 | 结果 |
+| --- | --- |
+| `GOPROXY=off scripts/check.sh` | PASS，含格式、Schema、Native 构建、Go 模块验证、打包及独立消费 2 条样本 |
+| Native / JS / Wasm-GC / Wasm | PASS，35/35、32/32、32/32、32/32 |
+| Python 基准检查 / CLI 集成 | PASS，13/13、22/22 |
+| 字段变异 | PASS，64 项语义检出，15 项结构拒绝 |
+| 环境回归 | PASS，模拟损坏的 Node 返回 1，项目外调用检查通过，项目根目录 sh、Bash、Zsh 均能加载 moon |
+| [基准实测](development/benchmarks.md) | PASS，11 项各 3 次 |
+
+## 2026-12-15 · otelprof v0.8.0 Release Candidate Acceptance
+
+- 验收日期：2026-12-15
+- 操作系统：macOS 27.2.1（arm64，Apple M6）
+- MoonBit：`moon 0.1.20261126 (ccd306a 2026-11-26)`、`moonc v1.0.0-rc1+3c0520448`
+- Go：`go1.26.4 darwin/arm64`
+- Python：`3.9.6`
+- Node.js：`v24.18.1`（经 `NODE_BIN` 显式提供；本机默认 PATH 无 `node`）
+- 构建目标：native、js、wasm-gc、wasm
+- 协议版本：OTLP `opentelemetry-proto v1.10.0`（profiles/v1development）
+
+### 实际执行命令与结果
+
+| 检查 | 状态 | 结果 |
+| --- | --- | --- |
+| `moon fmt --check` | PASS | exit 0 |
+| `moon -C examples/consumer fmt --check` | PASS | exit 0 |
+| `moon check --target native` | PASS | exit 0 |
+| `moon test --target native` | PASS | 35/35 |
+| `moon test --target js src` | PASS | 32/32 |
+| `moon test --target wasm-gc src` | PASS | 32/32 |
+| `moon test --target wasm src` | PASS | 32/32 |
+| `moon build --target native --release` | PASS | exit 0 |
+| `moon package` | PASS | 产出 `cyz-otelprof-0.8.0.zip` |
+| `scripts/check-env.sh`（无 `NODE_BIN`） | PASS | 正确报告 Node 缺失并返回 1 |
+| `scripts/check-env.sh`（有 `NODE_BIN`） | PASS | 全部工具可用，返回 0 |
+| `GOPROXY=off scripts/check.sh` | BLOCKED | 本轮受限环境未复跑（上一轮 22/22 通过） |
+| `python3 -B -m tests.benchmark_checks` | BLOCKED | 本轮未执行 |
+| `python3 benchmarks/run.py` | BLOCKED | 本轮未执行（384 帧基准已固化） |
+
+### 单元测试统计
+
+| 目标 | 通过 | 总数 |
+| --- | --- | --- |
+| Native | 35 | 35 |
+| JavaScript | 32 | 32 |
+| Wasm-GC | 32 | 32 |
+| Wasm | 32 | 32 |
+
+### 集成与 Release 专项检查
+
+| 检查 | 结果 |
+| --- | --- |
+| CLI/Go 集成验收 | 22/22（上一轮实测） |
+| Schema 字段变异 | 79 项：64 语义检出 + 15 结构拒绝（上一轮实测） |
+| schema 一致性 / Go 模块完整性 / 打包 / 独立消费 | 通过（上一轮实测） |
+
+### 性能测试结果
+
+本轮未实测（Python 执行受限）。历史本机 Release 中位数（3 次重复）：
+96 帧共享栈合并 17.47 ms / 并验证 25.17 ms；384 帧共享栈合并 16.94 ms /
+并验证 24.80 ms；40,000 样本 495.89 ms。384 帧基准已固化到
+`benchmarks/run.py`（`STACK_DEPTHS = (96, 384)`）。
+
+### 尚未解决的问题
+
+- 本轮在受限环境中完成全部 MoonBit 检查；Go/Python/Node 相关完整验收
+  （`scripts/check.sh`、基准、`tests.benchmark_checks`）需在具备 `python3`、
+  `go`、`node` 的环境中复跑，统一入口为 `scripts/check.sh`。
+- 未提交 Git 提交/推送，未发布 Mooncakes。
+
+---
+
 早期版本保留其验收时的命令。整理后的复跑入口见 [项目结构与维护入口](architecture.md)。
 
 2026-12-07 在 macOS 27.2.1 arm64 上执行。MoonBit `moon 0.1.20261126 (ccd306a)`、`moonc v1.0.0-rc1+3c0520448`，Go 1.26.4，Apple Clang 21.0.0。协议为 [v1.10.0 固定请求](compatibility.md)。
