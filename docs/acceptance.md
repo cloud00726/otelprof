@@ -2,7 +2,27 @@
 
 ## 2026-12-17 · 0.9.0 赛事评审入口
 
-评审版本固定为 `v0.9.0`。从该版本检出后运行 `scripts/check.sh`，随后运行 `scripts/demo.sh _build/bin/otelprof`。演示会核对正确候选与结构合法的错绑候选的退出码。下方按日期保留各轮验收时的运行环境与结果。[版本源码](https://github.com/cloud00726/otelprof/tree/v0.9.0) · [申报书与预期输出](contest/项目申报书.md)
+本轮验收使用标签 `v0.9.0`，提交 `e0906768b734ab342d0ee9344d60095a4cb29455`。从该提交克隆到新目录，确认工作树干净，复用已安装的工具链与依赖缓存，重新构建全部项目产物。[评审提交 `e090676`](https://github.com/cloud00726/otelprof/commit/e0906768b734ab342d0ee9344d60095a4cb29455) · [双平台 CI](https://github.com/cloud00726/otelprof/actions/runs/50054724509) · [MoonBit 源码包](https://github.com/cloud00726/otelprof/releases/download/v0.9.0/cyz-otelprof-0.9.0.zip)
+
+| 检查 | 2026-12-17 干净检出结果 |
+| --- | --- |
+| GitHub Actions | 标签运行 50054724509，Ubuntu 与 macOS 两项作业全部通过 |
+| 四后端 | Native 49/49，JS、Wasm GC、Wasm 各 44/44 |
+| 集成与发布 | 13 项基准结构测试、22 组 CLI/Go 验收通过。79 个字段变异中，64 个由语义比较检出，15 个由结构校验拒绝。独立 consumer 从源码包验证 2 条样本 |
+| 演示 | 合并并回读 4 条样本；正确候选返回 0。错绑候选通过结构检查，语义核验返回 1 并定位资源属性键。压缩移除一个孤立字符串，净减 21 字节 |
+| 性能 | macOS arm64、MoonBit 0.1.20261126、Native release。2,000 样本的大量差异小预算 diff 独立运行 3 次，耗时中位数 20.56 ms（20.54–20.57 ms），最大峰值 RSS 11.03 MiB。新增与移除各 1,000，保留详细诊断 0 条 |
+
+发布附件 `cyz-otelprof-0.9.0.zip` 来自该检出的 `moon package`。本地与 GitHub 附件 SHA-256 均为 `6c7e4a054b69b742ee043fdf4b670f855bea23ae9e95fc42baedb207d8c22b84`。
+
+~~~sh
+git clone --branch v0.9.0 --depth 1 https://github.com/cloud00726/otelprof.git
+cd otelprof
+git rev-parse HEAD
+moon update
+scripts/check.sh
+scripts/demo.sh _build/bin/otelprof
+python3 benchmarks/run.py --cli _build/bin/otelprof --interop _build/bin/otelprof-interop --repetitions 3
+~~~
 
 ## 2026-12-16 · otelprof v0.9.0 升级验收
 
