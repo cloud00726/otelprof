@@ -243,3 +243,53 @@ fn Report::diff_summary(self : Report) -> String {
     _ => ""
   }
 }
+
+///|
+/// Human-readable --summary listing for terminals: one line per top group with
+/// its added/removed/changed occurrence counts.
+fn Report::summary_text(self : Report) -> String {
+  guard self.statistics.get("summary") is Some(Object(summary)) else {
+    return ""
+  }
+  let top = text_of(summary, "top")
+  let total = text_of(summary, "total_groups")
+  let remaining = text_of(summary, "remaining_groups")
+  let remaining_added = text_of(summary, "remaining_added")
+  let remaining_removed = text_of(summary, "remaining_removed")
+  let remaining_changed = text_of(summary, "remaining_changed")
+  let complete = text_of(summary, "complete")
+  let out = StringBuilder()
+  out.write_string(
+    "Summary (complete=\{complete}, top \{top} of \{total} group(s)",
+  )
+  if remaining != "" && remaining != "0" {
+    out.write_string(
+      ", \{remaining} more not shown: added \{remaining_added}, removed \{remaining_removed}, changed \{remaining_changed}",
+    )
+  }
+  out.write_string("):\n")
+  match summary.get("groups") {
+    Some(Array(groups)) =>
+      for group in groups {
+        guard group is Object(g) else { continue }
+        let level = text_of(g, "level")
+        let added = text_of(g, "added")
+        let removed = text_of(g, "removed")
+        let changed = text_of(g, "changed")
+        let label = ["service_name", "profile_id", "stack"]
+          .map(name => {
+            match g.get(name) {
+              Some(String(text)) if text != "" => "\{name}=\{text}"
+              _ => ""
+            }
+          })
+          .filter(part => part != "")
+          .join(" ")
+        out.write_string(
+          "  \{level} \{label} added=\{added} removed=\{removed} changed=\{changed}\n",
+        )
+      }
+    _ => ()
+  }
+  out.to_string()
+}

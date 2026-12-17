@@ -78,6 +78,26 @@
 | 独立 consumer 验证 | ✅ 通过 |
 | 96/384 帧性能基准 | ✅ 已固化（默认 3 次重复取中位数） |
 
+## 0.9.0 升级
+
+### 11. 大量差异小预算 diff 加速（完成 ✅）
+
+- 热点：`diff_different_tiny_budget` 中 `compare_records` 约 141ms（总约 150ms），其中 residual/extra 两个 `add_lazy` 循环各约 75ms——字节预算极小时每条诊断都无法保留，但 `add_lazy` 仍为每条展开并序列化完整字典。
+- 修复：`Findings` 增加 `add_detailed(severity, skeleton, enrich)`——先按廉价的骨架（无 `expected`/`actual` 完整展开）序列化大小做预算预检，骨架放不下且无警告可腾挪时跳过昂贵的 `enrich`；这是可证明正确的快路径（骨架是完整编码的前缀）。原 `byte_saturated` 布尔短路因“一条过大即跳过后续更小诊断”被废弃（见「0.9.0 发布前收尾」）。中位耗时 156.50ms → 19.61ms（-87.5%，7 次交替），无 >10% 对照退化。
+- 新增测试：大量无法配对差异在极小预算下计数不变；相同输入在极小预算下仍 equal/complete。
+
+### 12. diff 摘要（完成 ✅）
+
+- `otelprof diff BEFORE AFTER --summary [--top N]`，支持与 `--json`、`--report`、`--relaxed-groups` 组合；按 service.name / Profile 标识 / 叶帧调用栈 / 层级聚合 added/removed/changed，直接消费比较事件，不反推诊断。截断后新增 `remaining_added` / `remaining_removed` / `remaining_changed`，满足「已展示 + remaining = 全局计数」的对账式。
+
+### 13. 标准输入（完成 ✅）
+
+- `inspect` / `validate` / `fingerprint` / `diff` 输入位置支持 `-`，每次最多消费一次，两个 `-` 读取前报错；复用格式识别、解码、校验与分块限额。
+
+### 14. 0.9.0 发布前收尾（完成 ✅）
+
+- 诊断字节预算兼容：`byte_saturated` 会在一条长诊断被拒绝后错误跳过本可保留的短诊断，已改为 `add_detailed` 的骨架预检快路径；`add_lazy` 恢复 0.8.0 语义。长短诊断边界、一字节越界、骨架跳过、警告让位各有单元测试，并以真实 CLI 对照 0.8.0（同一输入同一预算，保留诊断内容/顺序/omitted/退出码一致）。
+
 ## 复跑入口
 
 完整验收（Go/Python/Node 相关部分需要相应工具链）：

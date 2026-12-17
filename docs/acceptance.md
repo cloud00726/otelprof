@@ -1,5 +1,35 @@
 # 项目验收记录
 
+## 2026-12-17 · 0.9.0 赛事评审入口
+
+评审版本固定为 `v0.9.0`。从该版本检出后运行 `scripts/check.sh`，随后运行 `scripts/demo.sh _build/bin/otelprof`。演示会核对正确候选与结构合法的错绑候选的退出码。下方按日期保留各轮验收时的运行环境与结果。[版本源码](https://github.com/cloud00726/otelprof/tree/v0.9.0) · [申报书与预期输出](contest/项目申报书.md)
+
+## 2026-12-16 · otelprof v0.9.0 升级验收
+
+本机 macOS arm64，MoonBit 0.1.20261126。本轮实现 P0（大量差异小预算 diff 加速）与 P1（diff `--summary`、标准输入 `-`），并完成 0.9.0 发布前收尾（诊断字节预算与 0.8.0 兼容、`--summary` 截断后的变化计数），版本 0.9.0。可复现命令见 [benchmarks.md](development/benchmarks.md) 与 [progress.md](development/progress.md)。
+
+| 项目 | 结果 |
+| --- | --- |
+| `moon fmt --check` / consumer 格式检查 | PASS |
+| `moon check --target native` | PASS |
+| Native 测试 | PASS，49/49（含长短诊断边界、骨架跳过、警告让位、摘要剩余计数等新增用例） |
+| Wasm-GC / Wasm 测试 | PASS，44/44、44/44 |
+| JS 测试 | 未运行（本机无 `node`；`NODE_BIN` 未提供） |
+| `moon build --target native --release` / `moon package` | PASS，产出 `cyz-otelprof-0.9.0.zip` |
+| 诊断预算与 0.8.0 对照 | PASS，同一深/浅栈输入、同一预算下 0.8.0 与修复版保留内容/顺序/`omitted_diagnostics`/退出码一致 |
+| diff 加速（7 次交替，经 `moon run`） | PASS，0.8.0 中位 489.3ms → 修复版 67.0ms（-86.3%，含 `moon run` 启动开销；纯 diff 约 20ms，与上一轮 19.61ms 相当） |
+| `GOPROXY=off scripts/check.sh` 完整验收 | 未运行（受限环境无法启动 Go/Python/Node 子进程） |
+| `python3 -B -m tests.benchmark_checks` | 未运行（同上） |
+
+复跑命令（需完整工具链）：
+
+~~~sh
+. scripts/env.sh
+GOPROXY=off scripts/check.sh
+python3 -B -m tests.benchmark_checks
+python3 benchmarks/run.py --cli _build/bin/otelprof --interop _build/bin/otelprof-interop --repetitions 7
+~~~
+
 ## 2026-12-16 · otelprof v0.8.0 复验
 
 macOS arm64，本地 MoonBit 0.1.20261126、Go 1.26.4、Python 3.9.6，通过 NODE_BIN 指定 Node.js v24.22.3。以下结果取代 12 月 15 日记录中的待复跑状态。

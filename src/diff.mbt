@@ -8,6 +8,7 @@ pub(all) struct Diff {
   changed : Int32
   diagnostics : Array[Diagnostic]
   omitted_diagnostics : Int32
+  summary : Summary?
 }
 
 ///|
@@ -30,8 +31,11 @@ pub fn diff(
   strict_grouping~ : Bool = true,
   limits~ : Limits = Limits::default(),
   max_diagnostic_bytes~ : Int64 = 1048576L,
+  summary~ : Bool = false,
+  top~ : Int32 = 10,
 ) -> Diff {
   let counts = Counts::new()
+  let collector = if summary { Some(SummaryCollector::new()) } else { None }
   let (verdict, complete) = verify_core(
     [before],
     after,
@@ -41,6 +45,7 @@ pub fn diff(
     Some(counts),
     input_label="before",
     candidate_label="after",
+    summary=collector,
   )
   {
     equal: verdict.valid,
@@ -50,5 +55,6 @@ pub fn diff(
     changed: counts.changed,
     diagnostics: verdict.diagnostics,
     omitted_diagnostics: verdict.omitted_diagnostics,
+    summary: collector.map(c => c.result(top, complete)),
   }
 }

@@ -63,6 +63,54 @@ otelprof fingerprint fixtures/a.pb --relaxed-groups --json
 - 分组与格式：默认严格分组，`--relaxed-groups` 允许合法重新分组并忽略空资源、空作用域；`--format` 作用于 BEFORE，`--candidate-format` 作用于 AFTER，输入格式自动识别。
 - 计数口径：added/removed 按新增或缺失的记录出现次数统计，额外重复计入 added、来源侧多出计入 removed；changed 按可靠配对后发生语义变化的记录计数，同一记录多个字段变化计一次。新增或删除整个组时按该组一处计算，其子记录不重复累计。
 
+## diff 摘要
+
+`--summary`（可选）在比较事件上直接聚合变化最多的分组，按资源的 `service.name`、Profile 标识、可定位的调用栈叶帧和记录层级分别统计 added/removed/changed，默认展示前 10 组，`--top N` 调整数量：
+
+~~~sh
+otelprof diff fixtures/a.pb fixtures/b.pb --summary
+otelprof diff fixtures/a.pb fixtures/b.pb --summary --top 5 --json
+otelprof diff fixtures/a.pb fixtures/b.pb --summary --relaxed-groups --report summary.json
+~~~
+
+- 摘要直接消费比较器判定的事件，不反推保留的诊断，极小诊断预算不会影响它。`--top N` 仅作用于摘要，默认 10，须为正整数。
+- 归组规则：缺失 `service.name`、缺失 Profile 标识、缺少符号信息时对应字段省略（等价于 `null`）；重复 Profile 标识按原值归组（比较器已拒绝用重复标识做可靠配对）。新增/删除整个资源、作用域或 Profile 时按该组一处计，不换算成样本数。
+- 每组的调用栈只保留叶帧函数名，不复制完整调用栈；聚合内存上界为不同分组数（最坏等于变化记录数）。报告记录 `total_groups` 与截断后 `remaining_groups`，以及被截断分组的 `remaining_added`、`remaining_removed`、`remaining_changed` 出现次数。对 `complete=true` 的比较恒有：已展示分组之和 + 对应 remaining 字段 = `statistics` 中的全局 added/removed/changed，且 `groups.length + remaining_groups = total_groups`。`complete=false` 时摘要标记为不完整，不展示为完整结果。
+- 默认 diff 行为不变：`summary` 字段仅在启用 `--summary` 时出现。
+
+`--top` 截断示例（`a.pb` 的两个资源各为一组，只展示一组）：
+
+~~~sh
+otelprof diff fixtures/a.pb fixtures/b.pb --summary --top 1 --json
+~~~
+
+~~~json
+"summary": {
+  "top": 1,
+  "complete": true,
+  "total_groups": 2,
+  "remaining_groups": 1,
+  "remaining_added": 1,
+  "remaining_removed": 0,
+  "remaining_changed": 0,
+  "groups": [
+    { "service_name": "svc-parse", "level": "resource",
+      "added": 0, "removed": 1, "changed": 0 }
+  ]
+}
+~~~
+
+## 标准输入
+
+`inspect`、`validate`、`fingerprint` 和 `diff` 的输入位置可用 `-` 表示从标准输入读取：
+
+~~~sh
+cat fixtures/a.pb | otelprof fingerprint - --format pb
+cat fixtures/a.pb | otelprof diff - fixtures/b.pb --summary --json
+~~~
+
+每次调用最多消费一次标准输入，出现两个 `-` 时在读取前返回参数错误。`--format` 作用于 diff 的 BEFORE，`--candidate-format` 作用于 AFTER；`-` 无扩展名时按内容自动识别格式。读取采用分块限额，与文件输入共用 `--max-input-bytes` 与累计预算。
+
 ## 语义指纹
 
 `fingerprint INPUT` 计算独立于字典排列、索引编号和编码格式的分层语义指纹。它先把每张字典完全解析成内容，再把同层记录排序为多重集合，规范化编码后做 SHA-256：
@@ -120,7 +168,7 @@ otelprof verify fixtures/a.pb fixtures/b.pb \
 
 ## 嵌入 MoonBit
 
-下游模块声明依赖 `cyz/otelprof@0.8.0`，包中使用 `import { "cyz/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码、核验并对比。
+下游模块声明依赖 `cyz/otelprof@0.9.0`，包中使用 `import { "cyz/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码、核验并对比。
 
 ~~~moonbit
 let a = @profiles.decode(bytes_a, Protobuf)

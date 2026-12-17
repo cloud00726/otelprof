@@ -20,7 +20,11 @@ async fn load_input(
   } else {
     0x7fffffffffffffffL
   }
-  let bytes = read_bytes(path, options.limits, label, remaining~)
+  let bytes = if path == "-" {
+    read_stdin(options.limits, label, remaining~)
+  } else {
+    read_bytes(path, options.limits, label, remaining~)
+  }
   budget.bytes += bytes.length().to_int64()
   let detected_format = input_format(path, bytes, format)
   let request = @profiles.decode(
@@ -146,6 +150,8 @@ async fn execute(options : Options, report : Report) -> Unit {
         strict_grouping=options.strict,
         limits=options.limits,
         max_diagnostic_bytes=options.max_diagnostic_bytes,
+        summary=options.summary,
+        top=options.top,
       )
       report.validation({
         valid: result.equal,
@@ -158,6 +164,9 @@ async fn execute(options : Options, report : Report) -> Unit {
         report.statistics["added"] = Json(result.added)
         report.statistics["removed"] = Json(result.removed)
         report.statistics["changed"] = Json(result.changed)
+      }
+      if result.summary is Some(summary) {
+        report.statistics["summary"] = Json(summary)
       }
       if result.equal {
         report.verification_stage = "passed"

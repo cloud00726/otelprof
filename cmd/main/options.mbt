@@ -1,5 +1,5 @@
 ///|
-let cli_version : String = "0.8.0"
+let cli_version : String = "0.9.0"
 
 ///|
 let usage : String =
@@ -9,12 +9,14 @@ let usage : String =
   #|otelprof compact INPUT --output FILE [--output-format pb|json]
   #|otelprof verify INPUT... --candidate FILE [--candidate-format pb|json] [--relaxed-groups]
   #|otelprof diff BEFORE AFTER [--candidate-format pb|json] [--relaxed-groups]
+  #|              [--summary] [--top N]
   #|otelprof fingerprint INPUT [--relaxed-groups]
   #|
   #|Common: --format auto|pb|json    --report FILE    --json    -h, --help    -V, --version
   #|        --max-input-bytes N    --max-dictionary-entries N    --max-diagnostics N
   #|        --max-total-input-bytes N    --max-samples N    --max-diagnostic-bytes N
   #|Use -- before input paths starting with a hyphen.
+  #|Use - to read an input from standard input (inspect, validate, fingerprint, diff).
   #|Exit status: 0 success, 1 invalid structure or semantics, 2 usage, I/O or incompatible format.
 
 ///|
@@ -37,6 +39,8 @@ priv struct Options {
   verify : Bool
   strict : Bool
   json : Bool
+  summary : Bool
+  top : Int32
   limits : @profiles.Limits
   max_total_input_bytes : Int64
   max_samples : Int64
@@ -130,7 +134,7 @@ fn parse(args : Array[String]) -> Options raise CliError {
   while i < args.length() {
     let arg = args[i]
     i += 1
-    if positional || !arg.has_prefix("-") {
+    if positional || arg == "-" || !arg.has_prefix("-") {
       inputs.push(arg)
       continue
     }
@@ -156,6 +160,8 @@ fn parse(args : Array[String]) -> Options raise CliError {
       "--candidate" if operation == "verify" => true
       "--candidate-format" if operation == "verify" || operation == "diff" =>
         true
+      "--top" if operation == "diff" => true
+      "--summary" if operation == "diff" => false
       "--relaxed-groups" if operation == "verify" ||
         operation == "diff" ||
         operation == "fingerprint" => false
@@ -192,6 +198,12 @@ fn parse(args : Array[String]) -> Options raise CliError {
   if operation == "verify" && !values.contains("--candidate") {
     raise Usage("verify requires --candidate FILE")
   }
+  if ["inspect", "validate", "fingerprint", "diff"].contains(operation) {
+    let stdin_inputs = inputs.filter(path => path == "-")
+    guard stdin_inputs.length() <= 1 else {
+      raise Usage("at most one input may be '-' (standard input)")
+    }
+  }
   let defaults = @profiles.Limits::default()
   let sample = match values.get("--sample") {
     Some(value) => Some(sample_path(value))
@@ -210,6 +222,11 @@ fn parse(args : Array[String]) -> Options raise CliError {
     verify: values.contains("--verify"),
     strict: !values.contains("--relaxed-groups"),
     json: values.contains("--json"),
+    summary: values.contains("--summary"),
+    top: match values.get("--top") {
+      Some(value) => positive(value, "--top")
+      None => 10
+    },
     max_total_input_bytes: budget(values, "--max-total-input-bytes", 268435456L),
     max_samples: budget(values, "--max-samples", 1000000L),
     max_diagnostic_bytes: budget(values, "--max-diagnostic-bytes", 1048576L),

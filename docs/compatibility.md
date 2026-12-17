@@ -74,3 +74,9 @@ moon fmt src
 - 完成保证：结构合法且比较完成时，`equal=true` 当且仅当三项计数全为 `0`；`equal=false` 时至少一项大于 `0`。交换 BEFORE 与 AFTER，added 与 removed 互换；身份明确的成对修改中 changed 保持一致。无可靠身份的等量替换按删除与新增归因，不人为构造"修改"。
 - 无法解码、结构非法或超出资源预算时比较未完成，报告以 `statistics.complete=false` 标记，此时不输出有确定含义的 `equal` 与计数。`--max-samples` 与 `--max-total-input-bytes` 共同约束 BEFORE 与 AFTER（同一路径出现两次按两个逻辑输入计算），同时分别受单文件上限约束。
 - CLI 的 `--candidate-format` 在 diff 中作用于 AFTER，`--format` 作用于 BEFORE；`--relaxed-groups` 语义与 verify 一致。
+## 0.9.0 diff 摘要、标准输入与性能
+
+- `--summary` / `--top N`：在比较器判定的事件上直接聚合（不反推保留的诊断），按资源 `service.name`、Profile 标识、可定位的叶帧调用栈和记录层级分别统计 added/removed/changed。仅启用摘要时 JSON 报告才出现 `statistics.summary`，默认 diff 输出保持不变。`--top` 默认 10、须为正整数，报告记录 `total_groups`、截断后的 `remaining_groups`，以及被截断分组的 `remaining_added` / `remaining_removed` / `remaining_changed`（对 `complete=true` 恒满足「已展示之和 + remaining = 全局计数」）。
+- `-` 标准输入：`inspect` / `validate` / `fingerprint` / `diff` 的输入位置支持 `-`，每次调用最多消费一次标准输入，出现两个 `-` 在读取前返回参数错误（退出码 2）。复用已有格式识别、解码、校验与报告逻辑，diff 的 BEFORE/AFTER 继续分别遵循 `--format` 与 `--candidate-format`，读取采用分块限额并纳入 `--max-input-bytes` 与累计预算。
+- 性能与诊断预算兼容：延迟诊断在极小预算下按「骨架（无完整字典展开）是否放得下」做预检，骨架放不下才跳过昂贵的 `enrich`；这既保住加速（目标用例 `diff_different_tiny_budget` 中位耗时下降约 87%，本机同工具链、双方 release、各 7 次交替实测），又不改变 0.8.0 的保留语义——长诊断被拒绝后，后续放得下的短诊断仍会被保留，与 0.8.0 在同一输入同一预算下的保留内容、顺序、`omitted_diagnostics` 和退出码一致。
+- 兼容约束保持：OTLP v1.10.0 基线、0.8.0 公开 API、已有退出码、报告 v1 字段含义、严格/宽松分组语义、原子输出与回读核验、fingerprint v1 输出均不变。

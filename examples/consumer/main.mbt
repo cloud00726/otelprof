@@ -19,6 +19,12 @@ fn main {
       "compact output differs: added \{compared.added}, removed \{compared.removed}, changed \{compared.changed}",
     )
   }
+  let summarized = @profiles.diff(combined, actual, summary=true)
+  guard summarized.summary is Some(summary) && summary.complete else {
+    abort("summary missing or incomplete")
+  }
   let report = try! @profiles.inspect(actual)
-  println("independent consumer verified \{report.statistics.samples} samples")
+  println(
+    "independent consumer verified \{report.statistics.samples} samples, \{summary.total_groups} summary group(s)",
+  )
 }

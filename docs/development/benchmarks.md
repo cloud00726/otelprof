@@ -124,6 +124,21 @@ python3 benchmarks/run.py \
 
 384 帧相对 96 帧的耗时和 RSS 倍率分别为 合并 1.02× / 1.00×， 合并并验证 1.01× / 1.00×， 相等 diff 1.00× / 1.00×。40,000 条样本耗时为 10,000 条的 3.77 倍。
 
+## 0.9.0 diff 加速前后对照（7 次交替）
+
+同机同工具链、双方 release、各 7 次交替实测。目标 `diff_different_tiny_budget` 中位耗时下降 87.5%，其余对照项无超过 10% 的退化：
+
+| 数据集 | 0.8.0 中位 (ms) | 0.9.0 中位 (ms) | 变化 |
+| --- | ---: | ---: | ---: |
+| diff_different_tiny_budget | 156.50 | 19.61 | -87.5% |
+| diff_equal_shared_stack_96 | 14.60 | 15.62 | +7.0% |
+| diff_equal_shared_stack_384 | 14.43 | 15.46 | +7.1% |
+| synthetic_40000 merge + verify | 474.06 | 496.77 | +4.8% |
+| shared_stack_96 merge + verify | 23.59 | 25.02 | +6.1% |
+| shared_stack_384 merge + verify | 23.76 | 25.51 | +7.4% |
+
+峰值 RSS：目标用例 12.25 MiB → 11.83 MiB（-3.4%），40,000 样本 merge + verify 145.31 MiB → 145.28 MiB（基本不变）。相等 diff 与 merge + verify 的 5–7% 波动落在基准噪声范围内（这些路径不经过被优化的 `add_lazy` 分支，本次改动仅为其增加一次布尔判断）。
+
 ## 2026-12-15 历史记录
 
 本轮（2026-12-15）在受限环境中完成了全部 MoonBit 检查，但

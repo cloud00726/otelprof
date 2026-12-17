@@ -6,6 +6,13 @@ priv struct Record {
   detail : () -> Json
   key : Int32
   children : Array[Record]
+  // Summary context, propagated from the enclosing resource and profile during
+  // tree construction. `leaf` resolves only the innermost function name of a
+  // sample's stack (a bounded label, never the full call stack) and is evaluated
+  // lazily only when a summary is requested.
+  service_name : String?
+  profile_id : String?
+  leaf : () -> String?
 }
 
 ///|
@@ -40,6 +47,9 @@ fn Record::new(
   detail : () -> Json,
   children : Array[Record],
   pool : Map[RecordKey, Int32],
+  service_name : String?,
+  profile_id : String?,
+  leaf : () -> String?,
 ) -> Record {
   let keys = children.map(record => record.key)
   keys.sort()
@@ -56,7 +66,7 @@ fn Record::new(
       id
     }
   }
-  { kind, path, values, detail, key, children, }
+  { kind, path, values, detail, key, children, service_name, profile_id, leaf, }
 }
 
 ///|
@@ -66,9 +76,17 @@ fn profile_records(
   semantic : Array[Array[Json]],
   full_dictionary : () -> Array[Array[Json]],
   pool : Map[RecordKey, Int32],
+  service_name~ : String? = None,
 ) -> Array[Record] {
   entries(object(scope), "profiles").mapi((i, profile) => {
     let profile_path = "\{path}.profiles[\{i}]"
+    let profile_values = expand_message(
+      profile,
+      Profile,
+      semantic,
+      exclude="samples",
+    )
+    let profile_id = profile_id_of(profile_values)
     let samples = entries(object(profile), "samples").mapi((j, sample) => {
       Record::new(
         "sample",
@@ -77,17 +95,23 @@ fn profile_records(
         () => expand_message(sample, Sample, full_dictionary()),
         [],
         pool,
+        service_name,
+        profile_id,
+        sample_leaf(sample, full_dictionary),
       )
     })
     Record::new(
       "profile",
       profile_path,
-      expand_message(profile, Profile, semantic, exclude="samples"),
+      profile_values,
       () => {
         expand_message(profile, Profile, full_dictionary(), exclude="samples")
       },
       samples,
       pool,
+      service_name,
+      profile_id,
+      none_leaf,
     )
   })
 }
@@ -128,6 +152,7 @@ fn records(
         exclude="scope_profiles",
       )
     }
+    let service_name = resource_service_name(resource_values)
     let scopes : Array[Record] = []
     for j, scope in entries(object(resource), "scopeProfiles") {
       let sp = "\{rp}.scope_profiles[\{j}]"
@@ -145,10 +170,27 @@ fn records(
           exclude="profiles",
         )
       }
-      let profiles = profile_records(scope, sp, semantic, full_dictionary, pool)
+      let profiles = profile_records(
+        scope,
+        sp,
+        semantic,
+        full_dictionary,
+        pool,
+        service_name~,
+      )
       if strict {
         scopes.push(
-          Record::new("scope", sp, scope_values, scope_detail, profiles, pool),
+          Record::new(
+            "scope",
+            sp,
+            scope_values,
+            scope_detail,
+            profiles,
+            pool,
+            service_name,
+            None,
+            none_leaf,
+          ),
         )
       } else {
         for profile in profiles {
@@ -171,6 +213,9 @@ fn records(
               },
               profile.children,
               pool,
+              profile.service_name,
+              profile.profile_id,
+              none_leaf,
             ),
           )
         }
@@ -179,12 +224,84 @@ fn records(
     if strict {
       result.push(
         Record::new(
-          "resource", rp, resource_values, resource_detail, scopes, pool,
+          "resource",
+          rp,
+          resource_values,
+          resource_detail,
+          scopes,
+          pool,
+          service_name,
+          None,
+          none_leaf,
         ),
       )
     }
   }
   result
+}
+
+///|
+/// The resource-level `service.name` attribute, used as one summary grouping
+/// dimension. Returns None when the resource has no such attribute or its value
+/// is not a plain string.
+fn resource_service_name(resource_values : Json) -> String? {
+  let resource = object(
+    object(resource_values).get("resource").unwrap_or(Json::null()),
+  )
+  let attributes = array(resource.get("attributes").unwrap_or(Json::null()))
+  for attribute in attributes {
+    let item = object(attribute)
+    if item.get("key") is Some(String("service.name")) {
+      let value = object(item.get("value").unwrap_or(Json::null()))
+      return match value.get("string_value") {
+        Some(String(name)) if name != "" => Some(name)
+        _ => None
+      }
+    }
+  }
+  None
+}
+
+///|
+/// The expanded profile's `profile_id`, used as one summary grouping dimension.
+fn profile_id_of(profile_values : Json) -> String? {
+  match object(profile_values).get("profile_id") {
+    Some(String(id)) if id != "" => Some(id)
+    _ => None
+  }
+}
+
+///|
+fn none_leaf() -> String? {
+  None
+}
+
+///|
+/// A lazily-evaluated label for a sample's innermost (leaf) function name. Only
+/// the leaf frame is resolved, never the full call stack, so each summary group
+/// carries a bounded label instead of copying the stack.
+fn sample_leaf(
+  sample : Json,
+  full_dictionary : () -> Array[Array[Json]],
+) -> () -> String? {
+  fn() {
+    let full = full_dictionary()
+    let obj = object(sample)
+    let stack_index = index(obj, "stackIndex")
+    guard stack_index > 0 && stack_index < full[6].length() else { return None }
+    let stack = object(full[6][stack_index])
+    let locations = array(stack.get("locations").unwrap_or(Json::null()))
+    guard locations.length() > 0 else { return None }
+    let location = object(locations[0])
+    let lines = array(location.get("lines").unwrap_or(Json::null()))
+    guard lines.length() > 0 else { return None }
+    let line = object(lines[0])
+    let function = object(line.get("function").unwrap_or(Json::null()))
+    match function.get("name") {
+      Some(String(name)) if name != "" => Some(name)
+      _ => None
+    }
+  }
 }
 
 ///|
@@ -313,6 +430,7 @@ fn[K : Hash + Eq] pair_unique(
   actual : Array[Record],
   key : (Record) -> K?,
   counts : Counts?,
+  summary~ : SummaryCollector? = None,
 ) -> (Array[Record], Array[Record]) {
   if expected.is_empty() || actual.is_empty() {
     return (expected, actual)
@@ -333,6 +451,9 @@ fn[K : Hash + Eq] pair_unique(
           Some(counted) => counted.changed += 1
           None => ()
         }
+        if summary is Some(collector) {
+          collector.add("changed", source)
+        }
         if !findings.full() {
           difference(
             findings,
@@ -344,7 +465,13 @@ fn[K : Hash + Eq] pair_unique(
           )
         }
       }
-      compare_records(findings, source.children, candidate.children, counts)
+      compare_records(
+        findings,
+        source.children,
+        candidate.children,
+        counts,
+        summary~,
+      )
     } else {
       missing.push(source)
     }
@@ -364,6 +491,7 @@ fn compare_records(
   expected : Array[Record],
   actual : Array[Record],
   counts : Counts?,
+  summary~ : SummaryCollector? = None,
 ) -> Unit {
   let exact = buckets(actual, record => Some(record.key))
   let used = Array::make(actual.length(), false)
@@ -392,7 +520,12 @@ fn compare_records(
   // rebound (observations unchanged) still receives field-level localization
   // instead of being reported as a plain missing/added occurrence.
   let (missing, unmatched) = pair_unique(
-    findings, missing, unmatched, sample_observations, counts,
+    findings,
+    missing,
+    unmatched,
+    sample_observations,
+    counts,
+    summary~,
   )
   // Count identities before exact matches are removed. A repeated Profile ID
   // must not become a reliable anchor solely because one occurrence matched
@@ -412,7 +545,11 @@ fn compare_records(
         Some(counted) => counted.added += 1
         None => ()
       }
-      findings.add_lazy("error", fn() {
+      if summary is Some(collector) {
+        collector.add("added", record)
+      }
+      findings.add_detailed(
+        "error",
         {
           severity: "error",
           code: "duplicate_record",
@@ -421,9 +558,10 @@ fn compare_records(
           source: Some(expected[indices[0]].path),
           candidate: Some(record.path),
           expected: None,
-          actual: Some((record.detail)()),
-        }
-      })
+          actual: None,
+        },
+        fn(skeleton) { { ..skeleton, actual: Some((record.detail)()), } },
+      )
     } else {
       extra.push(record)
     }
@@ -436,7 +574,11 @@ fn compare_records(
         Some(counted) => counted.removed += 1
         None => ()
       }
-      findings.add_lazy("error", fn() {
+      if summary is Some(collector) {
+        collector.add("removed", record)
+      }
+      findings.add_detailed(
+        "error",
         {
           severity: "error",
           code: "missing_record",
@@ -444,10 +586,11 @@ fn compare_records(
           message: "missing \{record.kind} occurrence",
           source: Some(record.path),
           candidate: Some(actual[indices[0]].path),
-          expected: Some((record.detail)()),
+          expected: None,
           actual: None,
-        }
-      })
+        },
+        fn(skeleton) { { ..skeleton, expected: Some((record.detail)()), } },
+      )
     } else {
       pure_missing.push(record)
     }
@@ -466,6 +609,7 @@ fn compare_records(
       }
     },
     counts,
+    summary~,
   )
   let (missing, extra) = pair_unique(
     findings,
@@ -473,19 +617,34 @@ fn compare_records(
     extra,
     record => Some(record.values.stringify()),
     counts,
+    summary~,
   )
   let (missing, extra) = pair_unique(
-    findings, missing, extra, child_identity, counts,
+    findings,
+    missing,
+    extra,
+    child_identity,
+    counts,
+    summary~,
   )
   let (residual, extra) = pair_unique(
-    findings, missing, extra, sample_context, counts,
+    findings,
+    missing,
+    extra,
+    sample_context,
+    counts,
+    summary~,
   )
   for record in residual {
     match counts {
       Some(counted) => counted.removed += 1
       None => ()
     }
-    findings.add_lazy("error", fn() {
+    if summary is Some(collector) {
+      collector.add("removed", record)
+    }
+    findings.add_detailed(
+      "error",
       {
         severity: "error",
         code: "missing_record",
@@ -493,17 +652,22 @@ fn compare_records(
         message: "missing \{record.kind} occurrence",
         source: Some(record.path),
         candidate: None,
-        expected: Some((record.detail)()),
+        expected: None,
         actual: None,
-      }
-    })
+      },
+      fn(skeleton) { { ..skeleton, expected: Some((record.detail)()), } },
+    )
   }
   for record in extra {
     match counts {
       Some(counted) => counted.added += 1
       None => ()
     }
-    findings.add_lazy("error", fn() {
+    if summary is Some(collector) {
+      collector.add("added", record)
+    }
+    findings.add_detailed(
+      "error",
       {
         severity: "error",
         code: "added_record",
@@ -512,9 +676,10 @@ fn compare_records(
         source: None,
         candidate: Some(record.path),
         expected: None,
-        actual: Some((record.detail)()),
-      }
-    })
+        actual: None,
+      },
+      fn(skeleton) { { ..skeleton, actual: Some((record.detail)()), } },
+    )
   }
 }
 
@@ -530,6 +695,7 @@ fn verify_core(
   counts : Counts?,
   input_label~ : String = "input",
   candidate_label~ : String = "candidate",
+  summary~ : SummaryCollector? = None,
 ) -> (Validation, Bool) {
   let findings = Findings::new(limits~, max_diagnostic_bytes~)
   let dictionary_keys = dictionary_pool()
@@ -572,6 +738,7 @@ fn verify_core(
       candidate, candidate_label, strict_grouping, candidate_projection, pool,
     ),
     counts,
+    summary~,
   )
   (findings.result(), true)
 }

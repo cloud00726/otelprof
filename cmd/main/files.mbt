@@ -88,6 +88,48 @@ async fn read_bytes(
 }
 
 ///|
+async fn read_stdin(
+  limits : @profiles.Limits,
+  label : String,
+  remaining~ : Int64 = 0x7fffffffffffffffL,
+) -> Bytes {
+  let individual = limits.max_input_bytes.to_int64()
+  let allowed = individual.min(remaining)
+  let limit_error = () => {
+    if remaining < individual {
+      @profiles.Structural(
+        make_diagnostic(
+          "total_input_limit",
+          label,
+          "input exceeds the remaining total input budget of \{remaining} bytes",
+        ),
+      )
+    } else {
+      @profiles.Structural(
+        make_diagnostic(
+          "input_limit",
+          label,
+          "input exceeds \{limits.max_input_bytes} bytes",
+        ),
+      )
+    }
+  }
+  try {
+    let buffer = @buffer.Buffer()
+    while @stdio.stdin.read_some(max_len=65536) is Some(chunk) {
+      if chunk.length().to_int64() > allowed - buffer.length().to_int64() {
+        raise limit_error()
+      }
+      buffer.write_bytesview(chunk[:])
+    }
+    buffer.to_bytes()
+  } catch {
+    @profiles.Structural(d) => raise @profiles.Structural(d)
+    error => raise FileError("-", "\{error}")
+  }
+}
+
+///|
 async fn read_request(
   path : String,
   format : @profiles.Format?,

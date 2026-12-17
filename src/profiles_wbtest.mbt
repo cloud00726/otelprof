@@ -450,3 +450,202 @@ test "fingerprint is stable across formats and detects semantic change" {
   let b = two_sample_fixture(1, 1)
   assert_false(fingerprint(a) == fingerprint(b))
 }
+
+///|
+/// Many mutually unpairable differences (the shape of the
+/// `diff_different_tiny_budget` benchmark): every candidate sample differs from
+/// every source sample, so nothing pairs, and a tiny diagnostic byte budget must
+/// leave the full added/removed/changed counts and the completion flag intact.
+test "many unpairable differences keep counts under a tiny budget" {
+  let before_values : Array[String] = []
+  let after_values : Array[String] = []
+  for i in 0..<100 {
+    before_values.push((i + 1).to_string())
+    after_values.push((1000 + i).to_string())
+  }
+  let before = sample_export(before_values)
+  let after = sample_export(after_values)
+  let normal = diff(before, after)
+  assert_false(normal.equal)
+  assert_true(normal.complete)
+  assert_eq(normal.added, 100)
+  assert_eq(normal.removed, 100)
+  assert_eq(normal.changed, 0)
+  let capped = diff(before, after, max_diagnostic_bytes=1)
+  assert_eq(capped.equal, normal.equal)
+  assert_eq(capped.complete, normal.complete)
+  assert_eq(capped.added, normal.added)
+  assert_eq(capped.removed, normal.removed)
+  assert_eq(capped.changed, normal.changed)
+  assert_eq(capped.diagnostics.length(), 0)
+  assert_true(capped.omitted_diagnostics > 0)
+}
+
+///|
+/// The same input compared against itself stays equal and complete even when the
+/// diagnostic byte budget is too small to hold anything. Orphan dictionary
+/// warnings are reported independently and may be omitted, but they never turn
+/// an equal comparison into a non-equal or incomplete one.
+test "equal input stays equal under a tiny diagnostic budget" {
+  let input = sample_export(["1", "2"])
+  let normal = diff(input, input)
+  assert_true(normal.equal)
+  assert_true(normal.complete)
+  assert_eq(normal.added + normal.removed + normal.changed, 0)
+  let capped = diff(input, input, max_diagnostic_bytes=1)
+  assert_true(capped.equal)
+  assert_true(capped.complete)
+  assert_eq(capped.added + capped.removed + capped.changed, 0)
+}
+
+///|
+/// `--summary` groups change events by service, profile id and leaf stack, and
+/// its per-group counts reconcile exactly with the overall added/removed/changed
+/// totals. With summary off, the field is absent.
+test "diff summary groups changes and reconciles with the totals" {
+  let before = sample_export(["1", "2"])
+  let after = sample_export(["1", "2", "3"])
+  let result = diff(before, after, summary=true)
+  guard result.summary is Some(summary) else { fail("summary missing") }
+  assert_true(summary.complete)
+  assert_eq(summary.total_groups, 1)
+  assert_eq(summary.remaining_groups, 0)
+  assert_eq(summary.remaining_added, 0)
+  assert_eq(summary.remaining_removed, 0)
+  assert_eq(summary.remaining_changed, 0)
+  assert_eq(summary.groups[0].level, "sample")
+  assert_eq(summary.groups[0].stack, Some("cpu"))
+  assert_eq(summary.groups[0].added, 1)
+  assert_eq(summary.groups[0].removed, 0)
+  assert_eq(summary.groups[0].changed, 0)
+  let mut total_added = 0
+  let mut total_removed = 0
+  let mut total_changed = 0
+  for group in summary.groups {
+    total_added += group.added
+    total_removed += group.removed
+    total_changed += group.changed
+  }
+  assert_eq(total_added, result.added)
+  assert_eq(total_removed, result.removed)
+  assert_eq(total_changed, result.changed)
+  assert_true(diff(before, after).summary is None)
+}
+
+///|
+/// `--top` truncates the group list while reporting the remaining group count,
+/// and the deterministic ordering puts the largest group first.
+test "diff summary top truncation keeps the largest groups" {
+  let before = sample_export(["1"])
+  let after = sample_export(["1", "7", "8"])
+  let result = diff(before, after, summary=true, top=1)
+  guard result.summary is Some(summary) else { fail("summary missing") }
+  assert_eq(summary.top, 1)
+  assert_eq(summary.groups.length(), 1)
+  assert_eq(summary.total_groups, 1)
+  assert_eq(summary.remaining_groups, 0)
+  assert_eq(summary.remaining_added, 0)
+  assert_eq(summary.remaining_removed, 0)
+  assert_eq(summary.remaining_changed, 0)
+  assert_eq(summary.groups[0].added, 2)
+}
+
+///|
+/// A profile whose dictionary holds five single-frame stacks with leaf names
+/// `f1`..`f5`, so distinct sample stacks map to distinct summary groups.
+fn stacked_export(samples : String) -> Export raise ProfileError {
+  let json =
+    $|{"dictionary":{"stringTable":["","key","cpu","ns","f1","f2","f3","f4","f5"],"attributeTable":[{}],"mappingTable":[{}],"functionTable":[{},{"nameStrindex":4},{"nameStrindex":5},{"nameStrindex":6},{"nameStrindex":7},{"nameStrindex":8}],"linkTable":[{}],"locationTable":[{},{"lines":[{"functionIndex":1}]},{"lines":[{"functionIndex":2}]},{"lines":[{"functionIndex":3}]},{"lines":[{"functionIndex":4}]},{"lines":[{"functionIndex":5}]}],"stackTable":[{},{"locationIndices":[1]},{"locationIndices":[2]},{"locationIndices":[3]},{"locationIndices":[4]},{"locationIndices":[5]}]},"resourceProfiles":[{"scopeProfiles":[{"profiles":[{"sampleType":{"typeStrindex":2,"unitStrindex":3},"samples":[\{samples}]}]}]}]}
+  decode(@utf8.encode(json), ProtoJson)
+}
+
+///|
+/// Three distinct summary groups with `--top 1`: `f1` (removed), `f2` (changed),
+/// `f5` (added). The truncated remainder must report its added/removed/changed
+/// occurrence counts and reconcile with the global totals.
+test "diff summary top truncation reports remaining counts including changed" {
+  let before = stacked_export(
+    "{\"stackIndex\":1,\"values\":[\"1\"],\"timestampsUnixNano\":[\"100\"]}," +
+    "{\"stackIndex\":2,\"values\":[\"2\"],\"timestampsUnixNano\":[\"200\"]}," +
+    "{\"stackIndex\":3,\"values\":[\"3\"],\"timestampsUnixNano\":[\"300\"]}",
+  )
+  let after = stacked_export(
+    "{\"stackIndex\":3,\"values\":[\"3\"],\"timestampsUnixNano\":[\"300\"]}," +
+    "{\"stackIndex\":4,\"values\":[\"2\"],\"timestampsUnixNano\":[\"200\"]}," +
+    "{\"stackIndex\":5,\"values\":[\"9\"],\"timestampsUnixNano\":[\"900\"]}",
+  )
+  let result = diff(before, after, summary=true, top=1)
+  assert_true(result.complete)
+  assert_eq(result.added, 1)
+  assert_eq(result.removed, 1)
+  assert_eq(result.changed, 1)
+  guard result.summary is Some(summary) else { fail("summary missing") }
+  assert_eq(summary.top, 1)
+  assert_eq(summary.total_groups, 3)
+  assert_eq(summary.remaining_groups, 2)
+  assert_eq(summary.groups.length(), 1)
+  // Ascending tie-break puts f1 first: it is the removed group.
+  assert_eq(summary.groups[0].stack, Some("f1"))
+  assert_eq(summary.groups[0].added, 0)
+  assert_eq(summary.groups[0].removed, 1)
+  assert_eq(summary.groups[0].changed, 0)
+  // The truncated remainder covers f2 (changed) and f5 (added).
+  assert_eq(summary.remaining_added, 1)
+  assert_eq(summary.remaining_removed, 0)
+  assert_eq(summary.remaining_changed, 1)
+  // Reconciliation equations.
+  assert_eq(summary.groups[0].added + summary.remaining_added, result.added)
+  assert_eq(
+    summary.groups[0].removed + summary.remaining_removed,
+    result.removed,
+  )
+  assert_eq(
+    summary.groups[0].changed + summary.remaining_changed,
+    result.changed,
+  )
+  assert_eq(
+    summary.groups.length() + summary.remaining_groups,
+    summary.total_groups,
+  )
+}
+
+///|
+/// `--top` at or above the group count leaves nothing truncated.
+test "diff summary top at or above the group count does not truncate" {
+  let before = stacked_export(
+    "{\"stackIndex\":1,\"values\":[\"1\"],\"timestampsUnixNano\":[\"100\"]}",
+  )
+  let after = stacked_export(
+    "{\"stackIndex\":1,\"values\":[\"1\"],\"timestampsUnixNano\":[\"100\"]}," +
+    "{\"stackIndex\":2,\"values\":[\"2\"],\"timestampsUnixNano\":[\"200\"]}",
+  )
+  for top in [2, 100] {
+    let result = diff(before, after, summary=true, top~)
+    guard result.summary is Some(summary) else { fail("summary missing") }
+    assert_eq(summary.total_groups, 1)
+    assert_eq(summary.groups.length(), 1)
+    assert_eq(summary.remaining_groups, 0)
+    assert_eq(summary.remaining_added, 0)
+    assert_eq(summary.remaining_removed, 0)
+    assert_eq(summary.remaining_changed, 0)
+    assert_eq(summary.groups[0].added, 1)
+  }
+}
+
+///|
+/// An equal comparison produces an empty summary with all remaining counts zero.
+test "diff summary equal input has zero groups and zero remaining counts" {
+  let input = stacked_export(
+    "{\"stackIndex\":1,\"values\":[\"1\"],\"timestampsUnixNano\":[\"100\"]}",
+  )
+  let result = diff(input, input, summary=true)
+  assert_true(result.equal)
+  guard result.summary is Some(summary) else { fail("summary missing") }
+  assert_true(summary.complete)
+  assert_eq(summary.total_groups, 0)
+  assert_eq(summary.groups.length(), 0)
+  assert_eq(summary.remaining_groups, 0)
+  assert_eq(summary.remaining_added, 0)
+  assert_eq(summary.remaining_removed, 0)
+  assert_eq(summary.remaining_changed, 0)
+}

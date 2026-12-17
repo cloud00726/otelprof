@@ -48,6 +48,9 @@ async fn run(args : Array[String]) -> Int32 {
     @stdio.stdout.write(report.render())
   } else if options.operation == "diff" {
     @stdio.stdout.write(report.diff_summary())
+    if options.summary {
+      @stdio.stdout.write(report.summary_text())
+    }
   } else if options.operation == "fingerprint" {
     @stdio.stdout.write(report.fingerprint_summary())
   } else if report.status == 0 {

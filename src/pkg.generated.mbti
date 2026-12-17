@@ -11,7 +11,7 @@ pub fn compact(Export, limits? : Limits, max_diagnostic_bytes? : Int64) -> Compa
 
 pub fn decode(Bytes, Format, limits? : Limits, path? : String) -> Export raise ProfileError
 
-pub fn diff(Export, Export, strict_grouping? : Bool, limits? : Limits, max_diagnostic_bytes? : Int64) -> Diff
+pub fn diff(Export, Export, strict_grouping? : Bool, limits? : Limits, max_diagnostic_bytes? : Int64, summary? : Bool, top? : Int32) -> Diff
 
 pub fn encode(Export, Format) -> Bytes raise ProfileError
 
@@ -73,6 +73,7 @@ pub(all) struct Diff {
   changed : Int32
   diagnostics : Array[Diagnostic]
   omitted_diagnostics : Int32
+  summary : Summary?
 }
 
 type Export
@@ -87,6 +88,7 @@ pub struct Findings {
   mut omitted : Int32
 }
 pub fn Findings::add(Self, Diagnostic) -> Unit
+pub fn Findings::add_detailed(Self, String, Diagnostic, (Diagnostic) -> Diagnostic) -> Unit
 pub fn Findings::add_lazy(Self, String, () -> Diagnostic) -> Unit
 pub fn Findings::full(Self) -> Bool
 pub fn Findings::merge(Self, Validation) -> Unit
@@ -135,6 +137,29 @@ pub(all) struct Statistics {
   profiles : Int32
   samples : Int32
   dictionary : Map[String, Int32]
+}
+
+#derive(@json.ToJson)
+pub(all) struct Summary {
+  top : Int32
+  complete : Bool
+  total_groups : Int32
+  remaining_groups : Int32
+  remaining_added : Int32
+  remaining_removed : Int32
+  remaining_changed : Int32
+  groups : Array[SummaryGroup]
+}
+
+#derive(@json.ToJson)
+pub(all) struct SummaryGroup {
+  service_name : String?
+  profile_id : String?
+  stack : String?
+  level : String
+  added : Int32
+  removed : Int32
+  changed : Int32
 }
 
 #derive(@json.ToJson)

@@ -200,6 +200,62 @@ pub fn Findings::add_lazy(
 }
 
 ///|
+/// Add a diagnostic whose expensive `expected`/`actual` fields are computed
+/// lazily. `skeleton` is built eagerly and must be cheap (no full-dictionary
+/// expansion); `enrich` fills in the expensive fields only when the skeleton can
+/// still be retained.
+///
+/// The fast path is provably correct: the skeleton is a prefix of the enriched
+/// diagnostic's encoding (enrichment only adds `expected`/`actual`), so when the
+/// skeleton alone already exceeds the remaining byte budget and no warning can
+/// be evicted to reclaim space, no enrichment can fit and `enrich` is skipped.
+/// A single oversized diagnostic is therefore never used to judge later, smaller
+/// diagnostics — each candidate is still checked by its own skeleton size.
+pub fn Findings::add_detailed(
+  self : Findings,
+  severity : String,
+  skeleton : Diagnostic,
+  enrich : (Diagnostic) -> Diagnostic,
+) -> Unit {
+  let error = severity == "error"
+  if error {
+    self.valid = false
+  }
+  let warning = if error {
+    self.items.search_by(existing => existing.severity == "warning")
+  } else {
+    None
+  }
+  if self.items.length() >= self.limit && warning is None {
+    self.omitted += 1
+    return
+  }
+  let skeleton_size = @utf8.encode(Json(skeleton).stringify())
+    .length()
+    .to_int64()
+  if warning is None && skeleton_size > self.byte_limit - self.used {
+    self.omitted += 1
+    return
+  }
+  let item = enrich(skeleton)
+  let size = @utf8.encode(Json(item).stringify()).length().to_int64()
+  if warning is Some(i) &&
+    (self.items.length() >= self.limit || size > self.byte_limit - self.used) &&
+    size <= self.byte_limit - self.used + self.sizes[i] {
+    let _ = self.items.remove(i)
+    self.used -= self.sizes.remove(i)
+    self.omitted += 1
+  }
+  if self.items.length() < self.limit && size <= self.byte_limit - self.used {
+    self.items.push(item)
+    self.sizes.push(size)
+    self.used += size
+  } else {
+    self.omitted += 1
+  }
+}
+
+///|
 /// Conservative "no error diagnostic can possibly be retained" predicate, used
 /// to skip the expensive full-dictionary expansion for a whole record.  An
 /// error can evict a warning to reclaim either budget, so it is only full when
