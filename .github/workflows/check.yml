@@ -34,3 +34,5 @@ jobs:
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
       - run: moon update
       - run: scripts/check.sh
+      - name: Run contest demonstration
+        run: scripts/demo.sh _build/bin/otelprof

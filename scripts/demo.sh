@@ -20,7 +20,9 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 "$cli" verify fixtures/a.pb fixtures/b.pb --candidate "$work/merged.pb" \
   --report "$work/verify.json" > "$work/verify.txt"
 
-"$cli" validate fixtures/candidate-stale-resource.json > "$work/valid.txt"
+valid_status=0
+"$cli" validate fixtures/candidate-stale-resource.json > "$work/valid.txt" || valid_status=$?
+test "$valid_status" -eq 0
 invalid_status=0
 "$cli" verify fixtures/a.pb fixtures/b.pb --candidate fixtures/candidate-stale-resource.json \
   --json > "$work/stale.json" 2> "$work/stale.txt" || invalid_status=$?
@@ -49,10 +51,14 @@ compact = json.loads((root / "compact.json").read_text())
 inspect = json.loads((root / "inspect.json").read_text())
 assert inspect["statistics"]["sample"]["sample"]["stack"]["locations"][0]["lines"][0]["function"]["name"] == "parse"
 assert merge["stages"]["verification"] == "passed"
+assert merge["statistics"]["output"]["samples"] == 4
 assert verify["exit_code"] == 0
 wrong_key = next(d for d in stale["diagnostics"] if d["code"] == "semantic_mismatch")
+assert wrong_key["path"] == "candidate.resource_profiles[1].resource.attributes[0].key"
+assert (wrong_key["expected"], wrong_key["actual"]) == ("service.name", "app.go")
 assert compact["stages"]["verification"] == "passed"
 assert compact["statistics"]["dictionary_removed"]["string_table"] == 1
+assert compact["statistics"]["saved_bytes"] == "21"
 print("inspect   首帧为 parse")
 print(f"merge     {merge['statistics']['output']['samples']} 条样本，回读核验通过")
 print("verify    正确候选返回 0，错绑候选结构合法但核验返回 1")
