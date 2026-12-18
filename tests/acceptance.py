@@ -5,6 +5,7 @@ import base64
 import copy
 import json
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -522,6 +523,138 @@ def check_diff(cli, go, report, temp, a, b, good):
     assert report("diff", a, a)["stages"]["verification"] == "passed"
 
 
+def check_fingerprint_and_summary(cli, report, temp, a, b, good):
+    """0.9.0 CLI features end to end: stdin fingerprint parity, summary
+    remainder accounting, tiny-budget summary invariance, duplicate stdin
+    rejection and stdout/report file parity. All verdicts come from real
+    subprocess runs of the native binary; no comparison logic is mocked."""
+    # A. The semantic fingerprint of a file and of the same bytes on stdin
+    # must agree on every semantic field; only the reported source path may
+    # differ.
+    from_file = report("fingerprint", a)
+    file_stats = from_file["statistics"]
+    assert (file_stats["algorithm"], file_stats["version"], file_stats["grouping"]) == (
+        "SHA-256", 1, "strict")
+    assert re.fullmatch(r"[0-9a-f]{64}", file_stats["digest"])
+    from_stdin = subprocess.run(
+        [cli, "fingerprint", "-", "--json"], input=a.read_bytes(), capture_output=True,
+    )
+    assert from_stdin.returncode == 0, (from_stdin.returncode, from_stdin.stdout, from_stdin.stderr)
+    stdin_report = json.loads(from_stdin.stdout)
+    assert stdin_report["report_version"] == 1 and stdin_report["exit_code"] == 0
+    stdin_stats = stdin_report["statistics"]
+    assert stdin_report["inputs"] == ["-"] and from_file["inputs"] == [str(a)]
+    for key in ("algorithm", "version", "grouping", "digest", "resources", "profiles", "samples"):
+        assert file_stats[key] == stdin_stats[key], key
+
+    # B. --summary --top 1 truncation keeps the full counts auditable. The
+    # fixture diff adds one record (svc-render resource) and removes one
+    # (svc-parse resource); the top-1 view shows one group and carries the
+    # rest in remaining_*. These fixture expectations are pinned in the
+    # README and independently re-checked here.
+    fixture = report("diff", a, b, "--summary", "--top", "1", code=1)
+    fixture_stats = fixture["statistics"]
+    assert fixture_stats["complete"] is True and fixture_stats["equal"] is False
+    assert (fixture_stats["added"], fixture_stats["removed"], fixture_stats["changed"]) == (1, 1, 0)
+    fixture_summary = fixture_stats["summary"]
+    assert fixture_summary["top"] == 1 and fixture_summary["complete"] is True
+    assert fixture_summary["total_groups"] == 2 and fixture_summary["remaining_groups"] == 1
+    assert len(fixture_summary["groups"]) == 1
+    assert (fixture_summary["remaining_added"], fixture_summary["remaining_removed"],
+            fixture_summary["remaining_changed"]) == (1, 0, 0)
+    shown = fixture_summary["groups"][0]
+    assert shown["level"] == "resource" and shown["service_name"] == "svc-parse"
+    assert (shown["added"], shown["removed"], shown["changed"]) == (0, 1, 0)
+    assert len(fixture_summary["groups"]) + fixture_summary["remaining_groups"] == fixture_summary["total_groups"]
+    assert sum(group["added"] for group in fixture_summary["groups"]) + fixture_summary["remaining_added"] == fixture_stats["added"]
+    assert sum(group["removed"] for group in fixture_summary["groups"]) + fixture_summary["remaining_removed"] == fixture_stats["removed"]
+    assert sum(group["changed"] for group in fixture_summary["groups"]) + fixture_summary["remaining_changed"] == fixture_stats["changed"]
+
+    # A deterministic pair covering changed as well: unique sample
+    # observations make pairing reliable, then one profile field changes, one
+    # sample is removed, one sample stack is rebound and one sample
+    # occurrence is added. Exactly one group is shown and at least one hidden
+    # group carries a nonzero count.
+    base = copy.deepcopy(good)
+    for index, identifier in enumerate((bytes([9]), bytes([10]))):
+        profile(base, index)["profileId"] = base64.b64encode(identifier * 16).decode()
+    records(base, 0)[0]["values"][0] = "11"
+    records(base, 0)[1]["values"][0] = "12"
+    records(base, 1)[0]["values"][0] = "21"
+    records(base, 1)[1]["values"][0] = "22"
+    before = write_json(temp / "summary-before.json", base)
+    after = copy.deepcopy(base)
+    profile(after, 0)["durationNano"] = "41"
+    records(after, 0).pop()
+    records(after, 1)[0]["stackIndex"] = 1
+    records(after, 1).append(copy.deepcopy(records(after, 1)[1]))
+    after_path = write_json(temp / "summary-after.json", after)
+    dynamic = report("diff", before, after_path, "--summary", "--top", "1", code=1)
+    dynamic_stats = dynamic["statistics"]
+    assert dynamic_stats["complete"] is True and dynamic_stats["equal"] is False
+    assert (dynamic_stats["added"], dynamic_stats["removed"], dynamic_stats["changed"]) == (1, 1, 2)
+    dynamic_summary = dynamic_stats["summary"]
+    assert dynamic_summary["total_groups"] >= 2 and dynamic_summary["remaining_groups"] >= 1
+    assert len(dynamic_summary["groups"]) == 1
+    assert len(dynamic_summary["groups"]) + dynamic_summary["remaining_groups"] == dynamic_summary["total_groups"]
+    assert sum(group["added"] for group in dynamic_summary["groups"]) + dynamic_summary["remaining_added"] == dynamic_stats["added"]
+    assert sum(group["removed"] for group in dynamic_summary["groups"]) + dynamic_summary["remaining_removed"] == dynamic_stats["removed"]
+    assert sum(group["changed"] for group in dynamic_summary["groups"]) + dynamic_summary["remaining_changed"] == dynamic_stats["changed"]
+    assert dynamic_summary["remaining_added"] + dynamic_summary["remaining_removed"] + dynamic_summary["remaining_changed"] > 0
+
+    # C. A one-byte diagnostic budget must not change the summary: identical
+    # exit code, completion verdict, global counts and group listing; only
+    # the detailed diagnostics are truncated.
+    for label, before_path, after_target, expected in (
+        ("fixture", a, b, (1, 1, 0)),
+        ("dynamic", before, after_path, (1, 1, 2)),
+    ):
+        tiny = report("diff", before_path, after_target, "--summary", "--top", "1",
+                      "--max-diagnostic-bytes", "1", code=1)
+        tiny_stats = tiny["statistics"]
+        assert tiny_stats["complete"] is True and tiny_stats["equal"] is False, label
+        assert (tiny_stats["added"], tiny_stats["removed"], tiny_stats["changed"]) == expected, label
+        normal = fixture_summary if label == "fixture" else dynamic_summary
+        assert tiny_stats["summary"] == normal, label
+        assert tiny["diagnostics"] == [] and tiny["omitted_diagnostics"] > 0, label
+
+    # D. Two '-' inputs are rejected before any read: exit code 2, a JSON
+    # report with a usage diagnostic, and no hang with an empty, closed
+    # stdin (communicate(input="") closes the pipe after writing nothing).
+    duplicated = subprocess.Popen(
+        [cli, "diff", "-", "-", "--json"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        stdout, stderr = duplicated.communicate(input="", timeout=60)
+    except subprocess.TimeoutExpired:
+        duplicated.kill()
+        duplicated.communicate()
+        raise AssertionError("diff with two '-' inputs did not return")
+    assert duplicated.returncode == 2, (duplicated.returncode, stdout, stderr)
+    rejected = json.loads(stdout)
+    assert rejected["report_version"] == 1 and rejected["exit_code"] == 2
+    assert rejected["statistics"]["complete"] is False
+    assert contains_code(rejected, "usage")
+
+    # E. stdout and --report carry the same JSON: statistics, summary groups
+    # and remaining counts agree, and the report stage is written while the
+    # verification stage keeps the failed verdict.
+    report_path = temp / "summary-report.json"
+    written = subprocess.run(
+        [cli, "diff", a, b, "--summary", "--top", "1", "--json", "--report", report_path],
+        capture_output=True, text=True,
+    )
+    assert written.returncode == 1, (written.returncode, written.stdout, written.stderr)
+    assert report_path.exists()
+    saved_report = json.loads(report_path.read_text())
+    assert saved_report == json.loads(written.stdout)
+    assert saved_report["statistics"]["added"] == 1 and saved_report["statistics"]["removed"] == 1
+    assert saved_report["statistics"]["summary"] == fixture_summary
+    assert saved_report["stages"]["verification"] == "failed"
+    assert saved_report["stages"]["report"] == "written"
+
+
 def accept(cli, go, temp, update):
     count = 0
 
@@ -780,6 +913,9 @@ def accept(cli, go, temp, update):
 
     check_diff(cli, go, report, temp, a, b, good)
     done("diff verdicts, full counts, limits, formats, budgets and machine report")
+
+    check_fingerprint_and_summary(cli, report, temp, a, b, good)
+    done("fingerprint stdin parity, summary remainder accounting and diagnostic budget invariance")
 
     print(f"{count} acceptance groups passed")
 
