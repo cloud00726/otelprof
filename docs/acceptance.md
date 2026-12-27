@@ -1,5 +1,12 @@
 # 项目验收记录
 
+## 2026-12-27 · 0.9.1 工具链升级
+
+在 macOS arm64 使用 `moonc v1.0.0-rc3+59b6157b9` 执行 `scripts/check.sh` 与 `scripts/demo.sh _build/bin/otelprof`。Native 49/49，JS、Wasm GC、Wasm 各 44/44。13 项基准结构检查、23 组 CLI/Go 验收、79 项字段变异均通过。独立示例从本地源码包验证 2 条样本，演示定位到 `service.name → app.go`。旧版 rc1 已在环境检查环节被拒绝。
+
+[当前 CI](https://github.com/cloud00726/otelprof/actions/workflows/check.yml) · [复现步骤](../README.md#复现验收)
+
+
 ## 2026-12-17 · 0.9.0 赛事评审入口
 
 本轮验收使用标签 `v0.9.0`，提交 `e0906768b734ab342d0ee9344d60095a4cb29455`。从该提交克隆到新目录，确认工作树干净，复用已安装的工具链与依赖缓存，重新构建全部项目产物。[评审提交 `e090676`](https://github.com/cloud00726/otelprof/commit/e0906768b734ab342d0ee9344d60095a4cb29455) · [双平台 CI](https://github.com/cloud00726/otelprof/actions/runs/50054724509) · [MoonBit 源码包](https://github.com/cloud00726/otelprof/releases/download/v0.9.0/cyz-otelprof-0.9.0.zip)

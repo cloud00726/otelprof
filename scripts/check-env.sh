@@ -47,6 +47,27 @@ check 'Node.js' node --version
 check 'Native C compiler' cc --version
 check 'diff' diff --version
 
+# Compare the compiler version, independently of the date-based moon CLI.
+if command -v moonc >/dev/null && command -v python3 >/dev/null; then
+  if ! python3 - "$(moonc -v)" <<'PYTHON'
+import re
+import sys
+
+version = sys.argv[1].split()[0].split("+")[0].lstrip("v")
+match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?", version)
+if match:
+    base = tuple(map(int, match.groups()[:3]))
+    pre = match[4]
+    rc = re.fullmatch(r"rc(\d+)", pre or "")
+    if base > (1, 0, 0) or (base == (1, 0, 0) and (not pre or (rc and int(rc[1]) >= 3))):
+        sys.exit(0)
+sys.exit(f"[FAIL] moonc >= 1.0.0-rc3 required, got {version}")
+PYTHON
+  then
+    missing=$((missing + 1))
+  fi
+fi
+
 if test "$missing" -gt 0; then
   printf '\nEnvironment check failed: %s missing or unusable dependenc%s.\n' \
     "$missing" "$(test "$missing" -eq 1 && printf y || printf ies)"

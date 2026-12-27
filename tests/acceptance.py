@@ -193,7 +193,11 @@ def check_report_stages(cli, report, temp, a, b):
         line.split('"')[1] for line in (ROOT / "moon.mod").read_text().splitlines()
         if line.startswith('version = "')
     )
-    assert f'"cyz/otelprof@{version}"' in (ROOT / "examples/consumer/moon.mod").read_text()
+    module = next(
+        line.split('"')[1] for line in (ROOT / "moon.mod").read_text().splitlines()
+        if line.startswith('name = "')
+    )
+    assert f'"{module}@{version}"' in (ROOT / "examples/consumer/moon.mod").read_text()
     for args in (("--version",), ("-V",), ("version",)):
         versioned = subprocess.run([cli, *args], capture_output=True, text=True)
         assert versioned.returncode == 0 and versioned.stdout.startswith(f"otelprof {version} ") and versioned.stderr == ""

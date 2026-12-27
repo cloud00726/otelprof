@@ -17,10 +17,10 @@
 
 ## 实际测试平台
 
-本轮验收在以下环境完成：
+最低编译器版本为 `moonc 1.0.0-rc3`，由 `scripts/check-env.sh` 校验。CI 固定到下方编译器构建版本。本地验证环境如下。
 
 - macOS 27.2.1（arm64，Apple M6）
-- `moon 0.1.20261126 (ccd306a)`、`moonc v1.0.0-rc1+3c0520448`
+- `moon 0.1.20261218 (6ec65ea)`、`moonc v1.0.0-rc3+59b6157b9`
 - `go1.26.4 darwin/arm64`
 - `Apple clang version 21.0.0`
 - Python 3.9.6
@@ -47,7 +47,7 @@ MoonBit 使用官方安装脚本：
 ~~~sh
 curl --fail --show-error --silent --location \
   https://cli.moonbitlang.com/install/unix.sh -o /tmp/install-moonbit.sh
-bash /tmp/install-moonbit.sh
+bash /tmp/install-moonbit.sh 1.0.0-rc3+59b6157b9
 export PATH="$HOME/.moon/bin:$PATH"
 ~~~
 
@@ -106,11 +106,11 @@ scripts/check-env.sh
 
 ~~~sh
 . scripts/env.sh
-GOPROXY=off scripts/check.sh
+scripts/check.sh
 ~~~
 
 `scripts/check.sh` 依次执行环境检查、schema 一致性、格式、四个后端测试、
-Native 构建、Go 互操作、22 组 CLI/Go 验收、79 字段变异、基准结构检查、
+Native 构建、Go 互操作、23 组 CLI/Go 验收、79 字段变异、基准结构检查、
 打包与独立消费验证。
 
 快速模式（保留全部 MoonBit 检查，跳过 Go/Python/打包/消费）：

@@ -2,7 +2,8 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "$root/moon.mod")
-archive="$root/_build/publish/cyz-otelprof-$version.zip"
+module=$(sed -n 's/^name = "\([^"]*\)"$/\1/p' "$root/moon.mod")
+archive="$root/_build/publish/$(printf '%s' "$module" | tr / -)-$version.zip"
 if test "$#" -gt 0; then archive=$1; fi
 work=$(mktemp -d /tmp/otelprof-consumer.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT HUP INT TERM

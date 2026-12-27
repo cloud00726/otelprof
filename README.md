@@ -1,17 +1,47 @@
 # otelprof
 
-用于检查、校验、合并、独立核验和压缩 OTLP Profiles 导出文件的 MoonBit 库与 Native CLI。核验器从各文件自己的字典还原调用栈、属性、链路和采样数据，能发现索引仍然合法时的语义错绑。
+[![CI](https://github.com/cloud00726/otelprof/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/cloud00726/otelprof/actions/workflows/check.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![MoonBit](https://img.shields.io/badge/moonc-1.0.0--rc3%2B-purple)](https://www.moonbitlang.com/download)
 
-## 评审入口
+**合并 OTLP Profiles 后，字典索引仍然合法，指向的内容却可能变了。** otelprof 是一个 MoonBit 库和 Native CLI，能分别展开源文件和候选文件的字典，核对调用栈、属性、链路与采样数据，并定位发生变化的字段。
 
-在项目根目录运行 `scripts/demo.sh`，即可体验调用栈检查、合并后回读核验、结构合法的错绑候选和字典压缩。
+## 快速体验
 
-[项目结构与维护入口](docs/architecture.md) · [验收记录](docs/acceptance.md) · [开发环境](docs/development/environment.md) · [性能基准](docs/development/benchmarks.md) · [赛事申报书](docs/contest/项目申报书.md)
+准备 [MoonBit](https://www.moonbitlang.com/download)（moonc 1.0.0-rc3 或更高）、Native C 编译器、Python 3 和 POSIX shell。首次运行需联网下载依赖。
+
+~~~sh
+git clone https://github.com/cloud00726/otelprof.git
+cd otelprof
+. scripts/env.sh
+moon update
+scripts/demo.sh
+~~~
+
+演示会合并 4 条样本并回读核验，再检查一个刻意错绑的候选文件。预期输出节选如下。
+
+~~~text
+verify    正确候选返回 0，错绑候选结构合法但核验返回 1
+          candidate.resource_profiles[1].resource.attributes[0].key  service.name → app.go
+compact   删除 1 条孤立字符串，净节省 21 字节
+~~~
+
+这里的 `1` 是脚本预期的错误检测结果。演示成功时脚本自身返回 `0`，临时产物自动清理。
+
+| 目标 | 命令 |
+| --- | --- |
+| 查看调用栈、检查字典索引和字段约束 | `inspect`、`validate` |
+| 合并文件，提交输出前回读核验 | `merge --verify` |
+| 独立核验已有合并结果 | `verify` |
+| 统计语义变化、生成语义指纹 | `diff --summary`、`fingerprint` |
+| 清除不可达的字典项 | `compact` |
+
+[嵌入 MoonBit](#嵌入-moonbit) · [复现验收](#复现验收) · [项目结构与维护入口](docs/architecture.md) · [验收记录](docs/acceptance.md) · [开发环境](docs/development/environment.md) · [性能基准](docs/development/benchmarks.md) · [赛事申报书](docs/contest/项目申报书.md)
 
 ## 构建与运行
 
 运行已编译好的 Native CLI（`_build/bin/otelprof`）**不需要** Go、Python 或
-Node.js。从源码构建需要 MoonBit 2026-11-26 工具链（或兼容版本）和 Native C
+Node.js。从源码构建需要 MoonBit 工具链（moonc ≥ 1.0.0-rc3）和 Native C
 编译器；编译器可从 [MoonBit 官方安装页](https://www.moonbitlang.com/download)
 安装，首次构建需要从 Mooncakes 取得依赖。完整验收（含 Go 互操作、Python 集成
 验收与 JS 测试）的依赖见 [开发环境](docs/development/environment.md)。
@@ -168,7 +198,7 @@ otelprof verify fixtures/a.pb fixtures/b.pb \
 
 ## 嵌入 MoonBit
 
-下游模块声明依赖 `cyz/otelprof@0.9.0`，包中使用 `import { "cyz/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码、核验并对比。
+下游模块声明依赖 `cyz/otelprof@0.9.1`，包中使用 `import { "cyz/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码、核验并对比。
 
 ~~~moonbit
 let a = @profiles.decode(bytes_a, Protobuf)
@@ -200,11 +230,11 @@ guard compared.equal && compared.complete else {
 ~~~sh
 . scripts/env.sh
 scripts/check-env.sh       # 报告缺失依赖（缺失时返回非零）
-GOPROXY=off scripts/check.sh
+scripts/check.sh
 ~~~
 
 `scripts/check.sh` 依次执行环境检查、schema 一致性、格式、四个后端测试、Native
-构建、Go 互操作、22 组 CLI/Go 验收、79 字段变异、基准结构检查、打包与独立消费
+构建、Go 互操作、23 组 CLI/Go 验收、79 字段变异、基准结构检查、打包与独立消费
 验证。快速模式（保留全部 MoonBit 检查，跳过 Go/Python/打包/消费）：
 
 ~~~sh
