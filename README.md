@@ -6,6 +6,12 @@
 
 **合并 OTLP Profiles 后，字典索引仍然合法，指向的内容却可能变了。** otelprof 是一个 MoonBit 库和 Native CLI，能分别展开源文件和候选文件的字典，核对调用栈、属性、链路与采样数据，并定位发生变化的字段。
 
+[在线 Playground](https://cloud00726.github.io/otelprof/) · [v0.10.0 正式发布](https://github.com/cloud00726/otelprof/releases/tag/v0.10.0) · [三个复现案例](docs/cases.md) · [核心库覆盖率](https://cloud00726.github.io/otelprof/coverage/)
+
+在「合并核验」中切换错绑候选和正确候选，观察相同的 4 条样本为什么会得到不同的语义判定。也可检查真实 Go CPU 与堆采样，或压缩并下载本地文件。所有文件均在浏览器内处理。
+
+![Go CPU 采样检查、错误定位和正确候选核验的 CLI 输出摘要](docs/assets/demo.gif)
+
 ## 安装 MoonBit 库
 
 在现有 MoonBit 模块根目录执行以下命令，从 [Mooncakes](https://mooncakes.io/docs/cloud00726/otelprof) 安装。
@@ -208,7 +214,7 @@ otelprof verify fixtures/a.pb fixtures/b.pb \
 
 ## 嵌入 MoonBit
 
-下游模块声明依赖 `cloud00726/otelprof@0.9.1`，包中使用 `import { "cloud00726/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码、核验并对比。
+下游模块声明依赖 `cloud00726/otelprof@0.10.0`，包中使用 `import { "cloud00726/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码、核验并对比。
 
 ~~~moonbit
 let a = @profiles.decode(bytes_a, Protobuf)
@@ -245,7 +251,7 @@ scripts/check.sh
 
 `scripts/check.sh` 依次执行环境检查、schema 一致性、格式、四个后端测试、Native
 构建、Go 互操作、23 组 CLI/Go 验收、79 字段变异、基准结构检查、打包与独立消费
-验证。快速模式（保留全部 MoonBit 检查，跳过 Go/Python/打包/消费）：
+验证。完整验收也会检查文档版本及 MoonBit JS 演示。运行 `scripts/coverage.sh` 单独生成 Native 核心库覆盖率报告，入口为 `_build/coverage/html/index.html`。快速模式（保留全部 MoonBit 检查，跳过 Go/Python/打包/消费）：
 
 ~~~sh
 scripts/check.sh --quick

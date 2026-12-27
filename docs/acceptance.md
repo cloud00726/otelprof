@@ -1,5 +1,24 @@
 # 项目验收记录
 
+## 2026-12-27 · 当前评审版本 0.10.0
+
+[Release](https://github.com/cloud00726/otelprof/releases/tag/v0.10.0) · [Playground](https://cloud00726.github.io/otelprof/) · [覆盖率](https://cloud00726.github.io/otelprof/coverage/) · [案例](cases.md) · [环境](development/environment.md)
+
+~~~sh
+git clone --branch v0.10.0 --depth 1 https://github.com/cloud00726/otelprof.git
+cd otelprof
+moon update
+scripts/check.sh
+scripts/demo.sh _build/bin/otelprof
+scripts/coverage.sh
+~~~
+
+使用 moonc 1.0.0-rc3+59b6157b9。Native 52/52，JS、Wasm GC、Wasm 各 47/47。13 项基准结构检查、23 组 CLI/Go 验收和 79 项字段变异。浏览器桥接另测两种候选、Go CPU 与堆数据、压缩文件回读及非法 JSON。
+
+核心库在 Native 单测下覆盖 1,353 / 1,639 个插桩点（82.6%），不含 CLI、前端、Go 和 Python，不能解释为分支覆盖率。固定种子循环共 2,384 轮，其中新增 3 × 128 轮，覆盖重复合并和单样本变更、字典迁移和陈旧引用、摘要与诊断预算对账。详见 [property_wbtest.mbt](../src/property_wbtest.mbt)。
+
+以下为历史结果，命令、工具链和附件仅对应各自版本。
+
 ## 2026-12-27 · 0.9.1 工具链升级
 
 在 macOS arm64 使用 `moonc v1.0.0-rc3+59b6157b9` 执行 `scripts/check.sh` 与 `scripts/demo.sh _build/bin/otelprof`。Native 49/49，JS、Wasm GC、Wasm 各 44/44。13 项基准结构检查、23 组 CLI/Go 验收、79 项字段变异均通过。独立示例从本地源码包验证 2 条样本，演示定位到 `service.name → app.go`。旧版 rc1 已在环境检查环节被拒绝。

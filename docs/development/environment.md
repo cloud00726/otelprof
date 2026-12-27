@@ -111,7 +111,7 @@ scripts/check.sh
 
 `scripts/check.sh` 依次执行环境检查、schema 一致性、格式、四个后端测试、
 Native 构建、Go 互操作、23 组 CLI/Go 验收、79 字段变异、基准结构检查、
-打包与独立消费验证。
+打包与独立消费验证、版本校验和 JS Playground 回归。执行 `scripts/coverage.sh` 可生成核心库覆盖率报告。
 
 快速模式（保留全部 MoonBit 检查，跳过 Go/Python/打包/消费）：
 

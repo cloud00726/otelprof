@@ -90,6 +90,12 @@ python3 -B -m tests.acceptance --cli _build/bin/otelprof --interop _build/bin/ot
 stage 'release checks'
 python3 -B -m tests.release_checks --cli _build/bin/otelprof --interop _build/bin/otelprof-interop
 
+stage 'review references'
+python3 scripts/check-versions.py
+
+stage 'MoonBit JS Playground'
+scripts/build-web.sh
+
 stage 'package'
 moon package
 

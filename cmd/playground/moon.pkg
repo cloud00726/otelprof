@@ -1,0 +1,8 @@
+import {
+  "cloud00726/otelprof/src" @profiles,
+  "moonbitlang/core/encoding/base64",
+}
+
+supported_targets = "+js"
+
+pkgtype(kind: "executable")

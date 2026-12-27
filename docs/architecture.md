@@ -4,6 +4,7 @@
 | --- | --- |
 | `src/` | 可嵌入的 MoonBit 库。协议兼容检查、结构校验、引用遍历、合并、语义核验和压缩都在这里 |
 | `cmd/main/` | Native CLI。`options.mbt` 处理参数，`files.mbt` 管理文件与提交，`operations.mbt` 调用库，`report.mbt` 生成报告，`main.mbt` 串联命令生命周期 |
+| `cmd/playground/` 与 `web/` | MoonBit JS 桥接，Worker 调用核心库，浏览器渲染核验、采样和压缩结果 |
 | `tests/` | Python 端到端与发布验收，调用实际 CLI 和独立 Go 参考工具 |
 | `fixtures/` | 可复现的正反例及真实 Go CPU、堆采样 |
 | `interop/go/` | Collector pdata 互操作、标准 Go Protobuf 对拍及真实采样转换 |

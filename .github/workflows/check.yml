@@ -1,6 +1,7 @@
 name: Check OTLP Profiles
 on:
   push:
+    branches-ignore: [gh-pages]
   pull_request:
 
 permissions:
@@ -40,3 +41,12 @@ jobs:
         run: scripts/demo.sh _build/bin/otelprof
       - name: Check generated interfaces
         run: git diff --exit-code -- src/pkg.generated.mbti cmd/main/pkg.generated.mbti
+      - name: Native core coverage
+        if: runner.os == 'Linux'
+        run: scripts/coverage.sh
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: otelprof-coverage
+          path: _build/coverage/
+          if-no-files-found: error

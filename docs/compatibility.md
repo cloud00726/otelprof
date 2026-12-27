@@ -4,7 +4,7 @@
 | --- | --- |
 | OTLP | `opentelemetry-proto v1.10.0`，提交 `ca839c51f706f5d53bfb46f06c3e90c3af3a52c6` |
 | 请求 | `opentelemetry.proto.collector.profiles.v1development.ExportProfilesServiceRequest` |
-| MoonBit | `moon 0.1.20261126 (ccd306a)`，`moonc v1.0.0-rc1+3c0520448`，`moonrun 0.1.20261126 (ccd306a)` |
+| MoonBit | `moon 0.1.20261218 (6ec65ea)`，`moonc v1.0.0-rc3+59b6157b9`，`moonrun 0.1.20261218 (6ec65ea)` |
 | MoonBit 依赖 | `moonbit-community/opentelemetry@0.2.0`，`moonbitlang/protobuf@0.2.0`，`moonbitlang/async@0.22.11` |
 | Go | `go1.26.4 darwin/arm64`，`go.opentelemetry.io/collector/pdata/pprofile v0.165.0`，`pdata v1.71.0` |
 | 采样器 | Go `runtime/pprof`，解析器 `github.com/google/pprof v0.0.0-20261202234627-4b15199a2382` |

@@ -1,6 +1,6 @@
 name = "cloud00726/otelprof"
 
-version = "0.9.1"
+version = "0.10.0"
 
 import {
   "moonbit-community/opentelemetry@0.2.0",
