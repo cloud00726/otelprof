@@ -22,7 +22,7 @@ elif test -n "${ZSH_VERSION:-}"; then
 else
   _otelprof_file="${OTELPROF_ROOT:-$PWD}/scripts/env.sh"
 fi
-_otelprof_root=$(CDPATH= cd -- "$(dirname -- "$_otelprof_file")/.." && pwd) || return 1
+_otelprof_root=$(CDPATH= cd -- "$(dirname -- "$_otelprof_file")/.." >/dev/null && pwd) || return 1
 unset _otelprof_file
 
 if test -z "${MOON_HOME:-}" && test -d "$_otelprof_root/.local/moon/bin"; then
