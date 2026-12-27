@@ -1,5 +1,5 @@
 import {
-  "cyz/otelprof/src" @profiles,
+  "cloud00726/otelprof/src" @profiles,
   "moonbitlang/core/encoding/utf8",
 }
 

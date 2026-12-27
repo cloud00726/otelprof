@@ -1,4 +1,4 @@
-name = "cyz/otelprof"
+name = "cloud00726/otelprof"
 
 version = "0.9.1"
 

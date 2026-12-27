@@ -1,5 +1,5 @@
 import {
-  "cyz/otelprof/src" @profiles,
+  "cloud00726/otelprof/src" @profiles,
   "moonbitlang/async/fs",
   "moonbitlang/async/stdio",
   "moonbitlang/core/buffer",
