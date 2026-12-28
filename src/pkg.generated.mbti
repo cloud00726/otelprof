@@ -17,6 +17,8 @@ pub fn encode(Export, Format) -> Bytes raise ProfileError
 
 pub fn fingerprint(Export, relaxed? : Bool) -> String
 
+pub fn fingerprint_checked(Export, relaxed? : Bool, limits? : Limits, max_diagnostic_bytes? : Int64) -> (String?, Validation)
+
 pub fn inspect(Export, sample? : SamplePath, limits? : Limits, path? : String) -> Inspection raise ProfileError
 
 pub fn merge(Array[Export], limits? : Limits, max_diagnostic_bytes? : Int64) -> MergeResult

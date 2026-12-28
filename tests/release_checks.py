@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Compact the full reference graph and mutate every field in the pinned schema."""
+if not __debug__:
+    raise SystemExit("Python assertions required: disable -O, -OO and PYTHONOPTIMIZE")
+
 import argparse
 import base64
 import copy
@@ -226,7 +229,8 @@ def assert_heap(go, report, temp):
 def main(cli, go, temp):
     def report(*args, code=0):
         data = json.loads(run(cli, *args, "--json", code=code))
-        assert data["exit_code"] == code and data["report_version"] == 1
+        if data.get("report_version") != 1 or data.get("exit_code") != code:
+            raise AssertionError(f"unexpected report version or status for {args}")
         return data
 
     base = full_request()

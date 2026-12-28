@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end acceptance against the native binary and Collector pdata."""
+if not __debug__:
+    raise SystemExit("Python assertions required: disable -O, -OO and PYTHONOPTIMIZE")
+
 import argparse
 import base64
 import copy
@@ -16,10 +19,11 @@ def run(program, *args, code=0):
     assert all(isinstance(arg, (str, int, Path)) for arg in args), "CLI arguments must be scalars or paths"
     command = [str(program), *map(str, args)]
     result = subprocess.run(command, capture_output=True, text=True)
-    assert result.returncode == code, (
-        f"{command}\nexit={result.returncode} expected={code}\n"
-        f"stdout={result.stdout}\nstderr={result.stderr}"
-    )
+    if result.returncode != code:
+        raise AssertionError(
+            f"{command}\nexit={result.returncode} expected={code}\n"
+            f"stdout={result.stdout}\nstderr={result.stderr}"
+        )
     return result.stdout
 
 
@@ -669,7 +673,8 @@ def accept(cli, go, temp, update):
 
     def report(*args, code=0):
         data = json.loads(run(cli, *args, "--json", code=code))
-        assert data["report_version"] == 1 and data["exit_code"] == code
+        if data.get("report_version") != 1 or data.get("exit_code") != code:
+            raise AssertionError(f"unexpected report version or status for {args}")
         return data
 
     run(go, "fixtures", temp)

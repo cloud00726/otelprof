@@ -104,6 +104,8 @@ scripts/check-env.sh
 
 ## 完整验收
 
+Python 验收依赖断言。若环境设置了 `PYTHONOPTIMIZE`，先执行 `unset PYTHONOPTIMIZE`。脚本在优化模式下会明确退出。主分支新增 `python3 -B -m tests.regressions`，涵盖参数预检、资源限制及 60 组固定种子对照。CI 同时执行 `moon test --target native --release`。
+
 ~~~sh
 . scripts/env.sh
 scripts/check.sh

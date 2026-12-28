@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+python3 -c 'if not __debug__: raise SystemExit("Python assertions required: disable -O, -OO and PYTHONOPTIMIZE")'
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 if test "$#" -gt 0; then
   case "$1" in

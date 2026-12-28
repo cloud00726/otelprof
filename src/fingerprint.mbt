@@ -167,8 +167,31 @@ fn sort_containers(json : Json) -> Json {
 }
 
 ///|
-/// Compute the semantic fingerprint of an export.
+/// Return the v1 digest for valid exports. Invalid exports have no digest
+/// and return the empty string. Use fingerprint_checked for diagnostics.
 pub fn fingerprint(request : Export, relaxed~ : Bool = false) -> String {
+  let (digest, _) = fingerprint_checked(request, relaxed~)
+  digest.unwrap_or("")
+}
+
+///|
+/// Validate before resolving references. A truncated report must never
+/// turn a validation failure into a digest.
+pub fn fingerprint_checked(
+  request : Export,
+  relaxed~ : Bool = false,
+  limits~ : Limits = Limits::default(),
+  max_diagnostic_bytes~ : Int64 = 1048576L,
+) -> (String?, Validation) {
+  let findings = Findings::new(limits~, max_diagnostic_bytes~)
+  ignore(check_request(request, limits, "input[0]", findings))
+  let verdict = findings.result()
+  guard verdict.valid else { return (None, verdict) }
+  (Some(fingerprint_validated(request, relaxed)), verdict)
+}
+
+///|
+fn fingerprint_validated(request : Export, relaxed : Bool) -> String {
   let members = resolved_members(request, relaxed).map(sort_containers)
   let encoded = members.map(canonical_bytes)
   encoded.sort_by(compare_bytes)

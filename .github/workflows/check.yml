@@ -37,6 +37,10 @@ jobs:
           test "$("$HOME/.moon/bin/moonc" -v | awk '{print $1}')" = "v$MOONBIT_INSTALL_VERSION"
       - run: moon update
       - run: scripts/check.sh
+      - name: Reject compiler warnings and test optimized Native code
+        run: |
+          moon check --target native --deny-warn
+          moon test --release --target native
       - name: Run contest demonstration
         run: scripts/demo.sh _build/bin/otelprof
       - name: Check generated interfaces

@@ -12,7 +12,8 @@ async fn load_input(
   label : String,
   budget : InputBudget,
 ) -> (@profiles.Export, @profiles.Statistics, (Bytes, @profiles.Format)?) {
-  let limit_totals = options.operation == "merge" ||
+  let limit_totals = options.operation == "fingerprint" ||
+    options.operation == "merge" ||
     options.operation == "verify" ||
     options.operation == "diff"
   let remaining = if limit_totals {
@@ -222,7 +223,14 @@ async fn execute(options : Options, report : Report) -> Unit {
     "fingerprint" => {
       let request = inputs[0]
       let stats = @profiles.statistics(request)
-      let digest = @profiles.fingerprint(request, relaxed=!options.strict)
+      let (value, validation) = @profiles.fingerprint_checked(
+        request,
+        relaxed=!options.strict,
+        limits=options.limits,
+        max_diagnostic_bytes=options.max_diagnostic_bytes,
+      )
+      report.validation(validation)
+      guard value is Some(digest) else { return }
       report.statistics["algorithm"] = Json("SHA-256")
       report.statistics["version"] = Json(1)
       report.statistics["grouping"] = Json(

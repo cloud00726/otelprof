@@ -74,7 +74,11 @@ moon fmt src
 - 完成保证：结构合法且比较完成时，`equal=true` 当且仅当三项计数全为 `0`；`equal=false` 时至少一项大于 `0`。交换 BEFORE 与 AFTER，added 与 removed 互换；身份明确的成对修改中 changed 保持一致。无可靠身份的等量替换按删除与新增归因，不人为构造"修改"。
 - 无法解码、结构非法或超出资源预算时比较未完成，报告以 `statistics.complete=false` 标记，此时不输出有确定含义的 `equal` 与计数。`--max-samples` 与 `--max-total-input-bytes` 共同约束 BEFORE 与 AFTER（同一路径出现两次按两个逻辑输入计算），同时分别受单文件上限约束。
 - CLI 的 `--candidate-format` 在 diff 中作用于 AFTER，`--format` 作用于 BEFORE；`--relaxed-groups` 语义与 verify 一致。
-## 0.9.0 diff 摘要、标准输入与性能
+## 主分支输入约定
+
+七项 CLI 操作合计允许一个标准输入，包括候选参数。重复输入和未启用摘要的 `--top` 都在读取前返回 2。指纹命令校验结构、字典和资源上限，结构或预算错误返回 1。
+
+## 0.9.0 diff 摘要、标准输入与性能（历史）
 
 - `--summary` / `--top N`：在比较器判定的事件上直接聚合（不反推保留的诊断），按资源 `service.name`、Profile 标识、可定位的叶帧调用栈和记录层级分别统计 added/removed/changed。仅启用摘要时 JSON 报告才出现 `statistics.summary`，默认 diff 输出保持不变。`--top` 默认 10、须为正整数，报告记录 `total_groups`、截断后的 `remaining_groups`，以及被截断分组的 `remaining_added` / `remaining_removed` / `remaining_changed`（对 `complete=true` 恒满足「已展示之和 + remaining = 全局计数」）。
 - `-` 标准输入：`inspect` / `validate` / `fingerprint` / `diff` 的输入位置支持 `-`，每次调用最多消费一次标准输入，出现两个 `-` 在读取前返回参数错误（退出码 2）。复用已有格式识别、解码、校验与报告逻辑，diff 的 BEFORE/AFTER 继续分别遵循 `--format` 与 `--candidate-format`，读取采用分块限额并纳入 `--max-input-bytes` 与累计预算。

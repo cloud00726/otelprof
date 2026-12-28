@@ -12,6 +12,8 @@
 
 ![Go CPU 采样检查、错误定位和正确候选核验的 CLI 输出摘要](docs/assets/demo.gif)
 
+> **评审提示**　当前 `main` 包含 v0.10.0 发布后的指纹校验、标准输入与测试修复。复现修复请按下方「快速体验」克隆主分支。已发布的 v0.10.0 软件包、在线演示和覆盖率快照保留原版本，主分支结果见[验收记录](docs/acceptance.md)。
+
 ## 安装 MoonBit 库
 
 在现有 MoonBit 模块根目录执行以下命令，从 [Mooncakes](https://mooncakes.io/docs/cloud00726/otelprof) 安装。
@@ -94,7 +96,7 @@ otelprof fingerprint fixtures/a.pb --relaxed-groups --json
 - `--output-format pb|json` 可覆盖后缀选择。输出路径以 `.json` 结尾时默认生成 ProtoJSON，其他后缀默认生成 Protobuf。
 - `verify` 默认保留资源、作用域和 Profile 分组的出现次数，允许同层重排。`--relaxed-groups` 比较带资源及作用域上下文的 Profile 多重集合，允许重新分组并忽略空资源和空作用域。
 - `--max-input-bytes` 默认每个文件 64 MiB。自 0.1.1 起，该上限也适用于普通合并和带核验合并的产物。输出超限会在提交前返回 `input_limit` 和退出码 `1`。`--max-dictionary-entries` 默认每份字典各表合计 1,000,000 项，字典上限也检查合并输出。`--max-diagnostics` 默认每份报告保留 200 条。三个选项接受正整数。
-- `merge` 和 `verify` 按命令累计输入，`--max-total-input-bytes` 默认 256 MiB，`--max-samples` 默认 1,000,000 条样本记录。独立 `verify` 把候选算入总限额，`merge --verify` 的自生成候选仍按单文件输出上限检查。`validate` 逐文件完成检查，使用单文件上限。
+- `merge`、`verify`、`diff` 和 `fingerprint` 按命令累计输入，`--max-total-input-bytes` 默认 256 MiB，`--max-samples` 默认 1,000,000 条样本记录。独立 `verify` 把候选算入总限额，`merge --verify` 的自生成候选仍按单文件输出上限检查。`validate` 逐文件完成检查，使用单文件上限。
 - `--max-diagnostic-bytes` 默认 1 MiB，按保留诊断对象各自的压缩 JSON UTF-8 字节数合计，报告说明字段及 JSON 缩进不计入。超限诊断记入 `omitted_diagnostics`，退出码仍反映操作结果。
 - `merge` 在提交前检查生成字节能否以同一格式和限额解码。`merge --verify` 在目标同目录写入独占临时文件，关闭后重新读回并执行独立语义核验，再原子替换输出路径。
 
@@ -119,7 +121,7 @@ otelprof diff fixtures/a.pb fixtures/b.pb --summary --top 5 --json
 otelprof diff fixtures/a.pb fixtures/b.pb --summary --relaxed-groups --report summary.json
 ~~~
 
-- 摘要直接消费比较器判定的事件，不反推保留的诊断，极小诊断预算不会影响它。`--top N` 仅作用于摘要，默认 10，须为正整数。
+- 摘要直接消费比较器判定的事件，不反推保留的诊断，极小诊断预算不会影响它。`--top N` 必须与 `--summary` 同用，默认 10，须为正整数。缺少摘要选项时，在读取输入前返回参数错误（退出码 2）。
 - 归组规则：缺失 `service.name`、缺失 Profile 标识、缺少符号信息时对应字段省略（等价于 `null`）；重复 Profile 标识按原值归组（比较器已拒绝用重复标识做可靠配对）。新增/删除整个资源、作用域或 Profile 时按该组一处计，不换算成样本数。
 - 每组的调用栈只保留叶帧函数名，不复制完整调用栈；聚合内存上界为不同分组数（最坏等于变化记录数）。报告记录 `total_groups` 与截断后 `remaining_groups`，以及被截断分组的 `remaining_added`、`remaining_removed`、`remaining_changed` 出现次数。对 `complete=true` 的比较恒有：已展示分组之和 + 对应 remaining 字段 = `statistics` 中的全局 added/removed/changed，且 `groups.length + remaining_groups = total_groups`。`complete=false` 时摘要标记为不完整，不展示为完整结果。
 - 默认 diff 行为不变：`summary` 字段仅在启用 `--summary` 时出现。
@@ -148,7 +150,7 @@ otelprof diff fixtures/a.pb fixtures/b.pb --summary --top 1 --json
 
 ## 标准输入
 
-`inspect`、`validate`、`fingerprint` 和 `diff` 的输入位置可用 `-` 表示从标准输入读取：
+七个命令的输入位置都支持 `-`，包括 `verify --candidate -`。候选文件和源文件合计只能使用一次标准输入。
 
 ~~~sh
 cat fixtures/a.pb | otelprof fingerprint - --format pb
@@ -176,7 +178,8 @@ otelprof fingerprint fixtures/a.pb --relaxed-groups
 - 相同输入重复计算得到相同指纹；Protobuf 与 ProtoJSON 语义相同时指纹一致；字典重编号、合法同层重排、字典无损压缩后指纹不变。
 - 采样值、调用栈顺序、属性语义绑定等任何语义变化都会改变指纹。
 - 指纹是便宜的判异预言：绝对等价仍由 `verify` 的结构化核验保证，不因哈希碰撞产生错误等价判定。
-- 公开 Library API：`@profiles.fingerprint(request, relaxed~=...)`。
+- 主分支先校验结构与字典预算。校验失败时 CLI 返回 1，报告中没有 digest，即使所有诊断被截断也不会输出指纹。
+- 主分支库接口 `let (digest, validation) = @profiles.fingerprint_checked(request)` 在失败时返回 `None` 和诊断。兼容入口 `@profiles.fingerprint(request)` 对非法数据返回空字符串；不要将两个空字符串视为语义等价。对已发布的 v0.10.0 请先显式调用 `validate`，仅在校验通过时计算指纹。
 
 ## 字典压缩
 
@@ -241,7 +244,7 @@ guard compared.equal && compared.complete else {
 
 ## 复现验收
 
-完整验收需要 Go、Python 3 和 Node.js（JS 后端测试）。先检查环境，再执行验收：
+请关闭 Python 优化模式（移除 `-O`、`-OO` 及 `PYTHONOPTIMIZE`）。完整验收需要 Go、Python 3 和 Node.js（JS 后端测试）。先检查环境，再执行验收：
 
 ~~~sh
 . scripts/env.sh

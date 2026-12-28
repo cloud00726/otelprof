@@ -6,6 +6,7 @@
 # 快速模式（保留全部 MoonBit 检查，跳过 Go/Python/打包/消费）：
 #   scripts/check.sh --quick
 set -eu
+python3 -c 'if not __debug__: raise SystemExit("Python assertions required: disable -O, -OO and PYTHONOPTIMIZE")'
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
@@ -49,7 +50,7 @@ stage 'consumer format'
 moon -C examples/consumer fmt --check
 
 stage 'Native static check'
-moon check --target native
+moon check --target native --deny-warn
 
 stage 'Native tests'
 moon test --target native
@@ -86,6 +87,9 @@ python3 -B -m tests.benchmark_checks
 
 stage 'CLI/Go integration acceptance'
 python3 -B -m tests.acceptance --cli _build/bin/otelprof --interop _build/bin/otelprof-interop
+
+stage 'CLI input, optimization and 60 semantic regressions'
+python3 -B -m tests.regressions
 
 stage 'release checks'
 python3 -B -m tests.release_checks --cli _build/bin/otelprof --interop _build/bin/otelprof-interop

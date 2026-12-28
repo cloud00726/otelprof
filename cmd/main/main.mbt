@@ -51,7 +51,7 @@ async fn run(args : Array[String]) -> Int32 {
     if options.summary {
       @stdio.stdout.write(report.summary_text())
     }
-  } else if options.operation == "fingerprint" {
+  } else if options.operation == "fingerprint" && report.status == 0 {
     @stdio.stdout.write(report.fingerprint_summary())
   } else if report.status == 0 {
     @stdio.stdout.write(

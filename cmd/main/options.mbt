@@ -9,14 +9,14 @@ let usage : String =
   #|otelprof compact INPUT --output FILE [--output-format pb|json]
   #|otelprof verify INPUT... --candidate FILE [--candidate-format pb|json] [--relaxed-groups]
   #|otelprof diff BEFORE AFTER [--candidate-format pb|json] [--relaxed-groups]
-  #|              [--summary] [--top N]
+  #|              [--summary [--top N]]
   #|otelprof fingerprint INPUT [--relaxed-groups]
   #|
   #|Common: --format auto|pb|json    --report FILE    --json    -h, --help    -V, --version
   #|        --max-input-bytes N    --max-dictionary-entries N    --max-diagnostics N
   #|        --max-total-input-bytes N    --max-samples N    --max-diagnostic-bytes N
   #|Use -- before input paths starting with a hyphen.
-  #|Use - to read an input from standard input (inspect, validate, fingerprint, diff).
+  #|Use - once across all inputs, including --candidate, to read standard input.
   #|Exit status: 0 success, 1 invalid structure or semantics, 2 usage, I/O or incompatible format.
 
 ///|
@@ -198,11 +198,13 @@ fn parse(args : Array[String]) -> Options raise CliError {
   if operation == "verify" && !values.contains("--candidate") {
     raise Usage("verify requires --candidate FILE")
   }
-  if ["inspect", "validate", "fingerprint", "diff"].contains(operation) {
-    let stdin_inputs = inputs.filter(path => path == "-")
-    guard stdin_inputs.length() <= 1 else {
-      raise Usage("at most one input may be '-' (standard input)")
-    }
+  if values.contains("--top") && !values.contains("--summary") {
+    raise Usage("--top requires --summary")
+  }
+  let stdin_count = inputs.filter(path => path == "-").length()
+  if stdin_count > 1 ||
+    (stdin_count == 1 && values.get("--candidate") == Some("-")) {
+    raise Usage("at most one input may be '-' (standard input)")
   }
   let defaults = @profiles.Limits::default()
   let sample = match values.get("--sample") {
