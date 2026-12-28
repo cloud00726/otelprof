@@ -1,5 +1,5 @@
 ///|
-let cli_version : String = "0.10.0"
+let cli_version : String = "0.10.1"
 
 ///|
 let usage : String =

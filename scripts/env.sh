@@ -49,6 +49,8 @@ fi
 # 3. Node.js：优先尊重用户显式指定的 NODE_BIN（指向包含 node 可执行文件的目录）。
 if test -n "${NODE_BIN:-}"; then
   PATH="$NODE_BIN:$PATH"
+elif test -x "$_otelprof_root/.local/node/bin/node"; then
+  PATH="$_otelprof_root/.local/node/bin:$PATH"
 fi
 
 # 4. macOS 常见包管理器目录（Homebrew 的 Apple Silicon 与 Intel 前缀）。

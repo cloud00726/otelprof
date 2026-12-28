@@ -24,7 +24,7 @@
 - `go1.26.4 darwin/arm64`
 - `Apple clang version 21.0.0`
 - Python 3.9.6
-- Node.js 通过 `NODE_BIN` 显式提供（本机默认 `PATH` 中无 `node`）
+- Node.js 优先使用 `NODE_BIN`，其次使用项目内的 `.local/node/bin/node`，最后查找系统 PATH。新克隆需自行安装 Node.js。
 
 Linux 平台通过 GitHub Actions（`ubuntu-latest` / `macos-latest`）验证，
 见 [.github/workflows/check.yml](../../.github/workflows/check.yml)。
@@ -104,7 +104,7 @@ scripts/check-env.sh
 
 ## 完整验收
 
-Python 验收依赖断言。若环境设置了 `PYTHONOPTIMIZE`，先执行 `unset PYTHONOPTIMIZE`。脚本在优化模式下会明确退出。主分支新增 `python3 -B -m tests.regressions`，涵盖参数预检、资源限制及 60 组固定种子对照。CI 同时执行 `moon test --target native --release`。
+Python 验收依赖断言。若环境设置了 `PYTHONOPTIMIZE`，先执行 `unset PYTHONOPTIMIZE`。脚本在优化模式下会明确退出。v0.10.1 新增 `python3 -B -m tests.regressions`，涵盖参数预检、资源限制及 60 组固定种子对照。CI 同时执行 `moon test --target native --release`。
 
 ~~~sh
 . scripts/env.sh

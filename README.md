@@ -6,13 +6,13 @@
 
 **合并 OTLP Profiles 后，字典索引仍然合法，指向的内容却可能变了。** otelprof 是一个 MoonBit 库和 Native CLI，能分别展开源文件和候选文件的字典，核对调用栈、属性、链路与采样数据，并定位发生变化的字段。
 
-[在线 Playground](https://cloud00726.github.io/otelprof/) · [v0.10.0 正式发布](https://github.com/cloud00726/otelprof/releases/tag/v0.10.0) · [三个复现案例](docs/cases.md) · [核心库覆盖率](https://cloud00726.github.io/otelprof/coverage/)
+[在线 Playground](https://cloud00726.github.io/otelprof/) · [v0.10.1 正式发布](https://github.com/cloud00726/otelprof/releases/tag/v0.10.1) · [三个复现案例](docs/cases.md) · [核心库覆盖率](https://cloud00726.github.io/otelprof/coverage/)
 
 在「合并核验」中切换错绑候选和正确候选，观察相同的 4 条样本为什么会得到不同的语义判定。也可检查真实 Go CPU 与堆采样，或压缩并下载本地文件。所有文件均在浏览器内处理。
 
 ![Go CPU 采样检查、错误定位和正确候选核验的 CLI 输出摘要](docs/assets/demo.gif)
 
-> **评审提示**　当前 `main` 包含 v0.10.0 发布后的指纹校验、标准输入与测试修复。复现修复请按下方「快速体验」克隆主分支。已发布的 v0.10.0 软件包、在线演示和覆盖率快照保留原版本，主分支结果见[验收记录](docs/acceptance.md)。
+> **评审版本 v0.10.1**　下方快速体验使用固定标签。指纹校验、标准输入、回归测试和覆盖率结果见[验收记录](docs/acceptance.md)。
 
 ## 安装 MoonBit 库
 
@@ -29,7 +29,7 @@ moon add cloud00726/otelprof
 准备 [MoonBit](https://www.moonbitlang.com/download)（moonc 1.0.0-rc3 或更高）、Native C 编译器、Python 3 和 POSIX shell。首次运行需联网下载依赖。
 
 ~~~sh
-git clone https://github.com/cloud00726/otelprof.git
+git clone --branch v0.10.1 --depth 1 https://github.com/cloud00726/otelprof.git
 cd otelprof
 . scripts/env.sh
 moon update
@@ -178,8 +178,8 @@ otelprof fingerprint fixtures/a.pb --relaxed-groups
 - 相同输入重复计算得到相同指纹；Protobuf 与 ProtoJSON 语义相同时指纹一致；字典重编号、合法同层重排、字典无损压缩后指纹不变。
 - 采样值、调用栈顺序、属性语义绑定等任何语义变化都会改变指纹。
 - 指纹是便宜的判异预言：绝对等价仍由 `verify` 的结构化核验保证，不因哈希碰撞产生错误等价判定。
-- 主分支先校验结构与字典预算。校验失败时 CLI 返回 1，报告中没有 digest，即使所有诊断被截断也不会输出指纹。
-- 主分支库接口 `let (digest, validation) = @profiles.fingerprint_checked(request)` 在失败时返回 `None` 和诊断。兼容入口 `@profiles.fingerprint(request)` 对非法数据返回空字符串；不要将两个空字符串视为语义等价。对已发布的 v0.10.0 请先显式调用 `validate`，仅在校验通过时计算指纹。
+- CLI 先校验结构与字典预算。校验失败时 CLI 返回 1，报告中没有 digest，即使所有诊断被截断也不会输出指纹。
+- 库接口 `let (digest, validation) = @profiles.fingerprint_checked(request)` 在失败时返回 `None` 和诊断。兼容入口 `@profiles.fingerprint(request)` 对非法数据返回空字符串；不要将两个空字符串视为语义等价。
 
 ## 字典压缩
 
@@ -217,7 +217,7 @@ otelprof verify fixtures/a.pb fixtures/b.pb \
 
 ## 嵌入 MoonBit
 
-下游模块声明依赖 `cloud00726/otelprof@0.10.0`，包中使用 `import { "cloud00726/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码、核验并对比。
+下游模块声明依赖 `cloud00726/otelprof@0.10.1`，包中使用 `import { "cloud00726/otelprof/src" @profiles }`。本地消费可在同一 `moon.work` 中引用解包后的库。[独立示例](examples/consumer) 通过公开 API 读取、合并、压缩、编码、重新解码、核验并对比。
 
 ~~~moonbit
 let a = @profiles.decode(bytes_a, Protobuf)

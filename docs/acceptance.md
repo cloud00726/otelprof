@@ -1,14 +1,16 @@
 # 项目验收记录
 
-## 2026-12-28 · main 稳定性修复
+## 2026-12-28 · v0.10.1 赛事版本
 
-评审主分支时用 `git clone --depth 1 https://github.com/cloud00726/otelprof.git`，进入目录运行 `moon update`、`scripts/check.sh`、`scripts/demo.sh _build/bin/otelprof`、`moon test --target native --release` 和 `scripts/coverage.sh`。
+[正式发布](https://github.com/cloud00726/otelprof/releases/tag/v0.10.1) · [Playground](https://cloud00726.github.io/otelprof/) · [覆盖率](https://cloud00726.github.io/otelprof/coverage/)
+
+复现时用 `git clone --branch v0.10.1 --depth 1 https://github.com/cloud00726/otelprof.git`，进入目录运行 `moon update`、`scripts/check.sh`、`scripts/demo.sh _build/bin/otelprof`、`moon test --target native --release` 和 `scripts/coverage.sh`。
 
 - Native 普通与 Release 各 59/59，JS、Wasm GC、Wasm 各 54/54。13 项基准结构检查、23 组 CLI/Go 验收、79 项字段变异通过。
 - 新增 6 项 CLI 回归，含 60 组种子 20261228 的语义对照。三类各 20 组，分别验证重排与孤立项、删除样本、修改重复样本数值。逐组检查核验、极低诊断预算摘要、压缩及回读。
 - Native 核心库单测覆盖 1,520/1,650 个插桩点（92.1%），其中 fingerprint 125/129，validate 162/172，codec 233/266。报告在 `_build/coverage/html/index.html`，Linux CI 也上传覆盖率附件。
 
-## 2026-12-27 · 已发布版本 0.10.0
+## 2026-12-27 · 历史版本 0.10.0（在线页面随新版更新）
 
 [Release](https://github.com/cloud00726/otelprof/releases/tag/v0.10.0) · [Playground](https://cloud00726.github.io/otelprof/) · [覆盖率](https://cloud00726.github.io/otelprof/coverage/) · [案例](cases.md) · [环境](development/environment.md)
 

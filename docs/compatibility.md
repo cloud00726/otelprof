@@ -74,7 +74,7 @@ moon fmt src
 - 完成保证：结构合法且比较完成时，`equal=true` 当且仅当三项计数全为 `0`；`equal=false` 时至少一项大于 `0`。交换 BEFORE 与 AFTER，added 与 removed 互换；身份明确的成对修改中 changed 保持一致。无可靠身份的等量替换按删除与新增归因，不人为构造"修改"。
 - 无法解码、结构非法或超出资源预算时比较未完成，报告以 `statistics.complete=false` 标记，此时不输出有确定含义的 `equal` 与计数。`--max-samples` 与 `--max-total-input-bytes` 共同约束 BEFORE 与 AFTER（同一路径出现两次按两个逻辑输入计算），同时分别受单文件上限约束。
 - CLI 的 `--candidate-format` 在 diff 中作用于 AFTER，`--format` 作用于 BEFORE；`--relaxed-groups` 语义与 verify 一致。
-## 主分支输入约定
+## v0.10.1 输入约定
 
 七项 CLI 操作合计允许一个标准输入，包括候选参数。重复输入和未启用摘要的 `--top` 都在读取前返回 2。指纹命令校验结构、字典和资源上限，结构或预算错误返回 1。
 
