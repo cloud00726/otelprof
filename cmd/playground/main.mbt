@@ -5,6 +5,15 @@ extern "js" fn install(
   #| (f) => { globalThis.otelprofRun = f; }
 
 ///|
+fn source(data : String) -> @profiles.Export raise {
+  if data.has_prefix("json:") {
+    @profiles.decode(@base64.decode(data[5:]), ProtoJson)
+  } else {
+    @profiles.decode(@base64.decode(data[:]), Protobuf)
+  }
+}
+
+///|
 fn execute(
   mode : String,
   data : String,
@@ -25,9 +34,19 @@ fn execute(
     "statistics": ToJson::to_json(stats),
   }
   match mode {
+    "document" => {
+      let wire = @profiles.encode(input, ProtoJson)
+      result["document"] = @json.parse(@utf8.decode(wire[:]))
+    }
+    "diff" => {
+      let before = source(a)
+      result["diff"] = ToJson::to_json(
+        @profiles.diff(before, input, summary=true),
+      )
+    }
     "verify" => {
-      let first = @profiles.decode(@base64.decode(a[:]), Protobuf)
-      let second = @profiles.decode(@base64.decode(b[:]), Protobuf)
+      let first = source(a)
+      let second = source(b)
       result["verification"] = ToJson::to_json(
         @profiles.verify_merge([first, second], input),
       )

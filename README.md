@@ -8,11 +8,11 @@
 
 [在线 Playground](https://cloud00726.github.io/otelprof/) · [v0.10.1 正式发布](https://github.com/cloud00726/otelprof/releases/tag/v0.10.1) · [三个复现案例](docs/cases.md) · [核心库覆盖率](https://cloud00726.github.io/otelprof/coverage/)
 
-在「合并核验」中切换错绑候选和正确候选，观察相同的 4 条样本为什么会得到不同的语义判定。也可检查真实 Go CPU 与堆采样，或压缩并下载本地文件。所有文件均在浏览器内处理。
+**在线体验（主分支）**　「合并核验」可分别指定源 A、源 B 和候选文件。默认案例展示 `stringTable[8]` 的 `service.name` 如何被错绑到 `stringTable[4]` 的 `app.go`。「语义 Diff」对比任意两份 OTLP 导出，「采样火焰图」可搜索并聚焦 Go CPU 与堆采样中的函数。数据仅在浏览器内处理。[操作与限制](docs/cases.md#playground)
 
 ![Go CPU 采样检查、错误定位和正确候选核验的 CLI 输出摘要](docs/assets/demo.gif)
 
-> **评审版本 v0.10.1**　下方快速体验使用固定标签。指纹校验、标准输入、回归测试和覆盖率结果见[验收记录](docs/acceptance.md)。
+> **核心库与 CLI v0.10.1**　下方快速体验使用固定标签。复现新版网页请在主分支执行 `scripts/build-web.sh` 和 `python3 -m http.server --directory _build/site`。指纹校验、标准输入、回归测试和覆盖率结果见[验收记录](docs/acceptance.md)。
 
 ## 安装 MoonBit 库
 

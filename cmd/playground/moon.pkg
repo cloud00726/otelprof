@@ -1,4 +1,6 @@
 import {
+  "moonbitlang/core/json",
+  "moonbitlang/core/encoding/utf8",
   "cloud00726/otelprof/src" @profiles,
   "moonbitlang/core/encoding/base64",
 }
