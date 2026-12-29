@@ -1,15 +1,18 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>otelprof · OTLP Profiles Playground</title><link rel="stylesheet" href="style.css"></head>
-<body><header><nav><strong><svg viewBox="0 0 36 32" width="34" height="32" aria-hidden="true"><path d="M2 18h6l5-14 7 24 5-16 3 6h6" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg>otelprof</strong><small>v0.10.1</small><a href="https://mooncakes.io/docs/cloud00726/otelprof">Mooncakes ↗</a><a href="https://github.com/cloud00726/otelprof">GitHub ↗</a></nav></header>
+<body><header><nav><strong><svg viewBox="0 0 36 32" width="34" height="32" aria-hidden="true"><path d="M2 18h6l5-14 7 24 5-16 3 6h6" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg>otelprof</strong><small>Core v0.10.1</small><a href="https://mooncakes.io/docs/cloud00726/otelprof">Mooncakes ↗</a><a href="https://github.com/cloud00726/otelprof">GitHub ↗</a></nav></header>
 <main>
 <div class="eyebrow">OTLP PROFILES &nbsp; / &nbsp; PLAYGROUND</div>
 <h1>性能采样核验台</h1>
 <p id="intro"></p>
-<div id="modes" class="tabs"><button data-mode="verify">合并核验</button><button data-mode="inspect">采样检查</button><button data-mode="compact">字典压缩</button></div>
+<div id="modes" class="tabs"><button data-mode="verify">合并核验</button><button data-mode="diff">语义 Diff</button><button data-mode="inspect">采样火焰图</button><button data-mode="compact">字典压缩</button></div>
 <section><aside><h2>输入数据</h2><label for="preset" id="label">示例文件</label><select id="preset"></select>
-<p id="note"></p><div class="upload"><label for="file" id="uploadLabel">选择本地文件</label><input type="file" id="file" accept=".pb,.protobuf,.json"><small>PB / ProtoJSON · 最大 2 MiB</small></div>
-<button id="run">运行核验 →</button><p class="privacy">数据仅在本机浏览器处理</p></aside>
+<p id="note"></p><div id="sources">
+<label id="firstLabel" for="first"></label><input id="first" type="file" accept=".pb,.protobuf,.json">
+<div id="secondBox"><label for="second">源 B · 默认 b.pb</label><input id="second" type="file" accept=".pb,.protobuf,.json"></div>
+</div><div class="upload"><label for="file" id="uploadLabel">选择本地文件</label><input type="file" id="file" accept=".pb,.protobuf,.json"><small>PB / ProtoJSON · 每个文件最大 2 MiB</small></div>
+<button id="run">运行核验 →</button><button id="reset">恢复示例输入</button><p class="privacy">数据仅在本机浏览器处理</p></aside>
 <article aria-live="polite"><div class="eyebrow" id="caption"></div><h2 id="headline">加载 MoonBit 引擎…</h2><div id="result"></div>
 <details hidden><summary>查看完整 JSON 报告</summary><pre></pre></details></article></section>
 <footer>MoonBit JS · OpenTelemetry Proto v1.10.0<a href="https://github.com/cloud00726/otelprof/blob/main/docs/cases.md">复现案例 ↗</a><a href="coverage/">覆盖率</a><a href="LICENSE">Apache-2.0</a></footer>
