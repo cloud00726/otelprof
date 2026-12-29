@@ -1,6 +1,25 @@
 # 项目验收记录
 
-## 2026-12-28 · v0.10.1 赛事版本
+## 2026-12-29 · 主分支验收
+
+从主分支克隆后运行以下命令。历史标签的测试数和网页功能与本节不同。
+
+~~~sh
+moon update
+scripts/check.sh
+moon test --target native --release
+scripts/coverage.sh
+python3 scripts/mutation-check.py
+python3 examples/profile-audit/run.py --live
+~~~
+
+- Native 普通和 Release 各 69/69。JS、Wasm GC、Wasm 核心库各 64/64。各后端复用了同一组核心用例。
+- [Native 核心库插桩点](https://cloud00726.github.io/otelprof/coverage/)从 1,520 增至 1,619，总数保持 1,650。覆盖率为 98.12%，低于 97% 时脚本退出失败。该指标不含 CLI、Web 和 Go 工具，不能替代分支覆盖。核验模块 330/337，编解码 251/266，摘要 51/53。
+- [10 项新增测试](../src/audit_wbtest.mbt)包含 961 对有界穷举、分组歧义、预算截断、整数边界等。另有 23 组 CLI/Go 验收、79 项字段变异和 60 组固定种子回归。
+- [实现变异](../scripts/mutation-check.py)独立于输入字段变异。64 项控制组全部通过。取消子键排序、修改计数翻倍、尾部计数取错列、字典限制放宽一项、拒绝深度 64、丢弃截断计数分别导致 4、9、4、1、1、1 项测试失败。六种故障逐一注入，失败用例可能重叠。Linux CI 自动执行。
+- [采集器回放](cases.md#profile-audit)固定样例 27 条 CPU 和 10 条堆采样，本机一次实时采集为 30 和 5 条。两次均定位到单条人为错绑，恢复后与原始快照一致。实时采集数值不作为 CI 固定预期。
+
+## 2026-12-28 · v0.10.1 发布基线
 
 [正式发布](https://github.com/cloud00726/otelprof/releases/tag/v0.10.1) · [Playground](https://cloud00726.github.io/otelprof/) · [覆盖率](https://cloud00726.github.io/otelprof/coverage/)
 

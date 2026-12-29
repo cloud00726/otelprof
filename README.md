@@ -6,9 +6,13 @@
 
 **合并 OTLP Profiles 后，字典索引仍然合法，指向的内容却可能变了。** otelprof 是一个 MoonBit 库和 Native CLI，能分别展开源文件和候选文件的字典，核对调用栈、属性、链路与采样数据，并定位发生变化的字段。
 
-[在线 Playground](https://cloud00726.github.io/otelprof/) · [v0.10.1 正式发布](https://github.com/cloud00726/otelprof/releases/tag/v0.10.1) · [三个复现案例](docs/cases.md) · [核心库覆盖率](https://cloud00726.github.io/otelprof/coverage/)
+[在线 Playground](https://cloud00726.github.io/otelprof/) · [v0.10.1 正式发布](https://github.com/cloud00726/otelprof/releases/tag/v0.10.1) · [四个复现案例](docs/cases.md) · [核心库覆盖率](https://cloud00726.github.io/otelprof/coverage/)
 
 **在线体验（主分支）**　「合并核验」可分别指定源 A、源 B 和候选文件。默认案例展示 `stringTable[8]` 的 `service.name` 如何被错绑到 `stringTable[4]` 的 `app.go`。「语义 Diff」对比任意两份 OTLP 导出，「采样火焰图」可搜索并聚焦 Go CPU 与堆采样中的函数。数据仅在浏览器内处理。[操作与限制](docs/cases.md#playground)
+
+**主分支实测**　把 37 条真实采样中的一条 CPU 记录指向堆调用栈，结构检查仍通过，语义 Diff 精确报告 1 条修改。可[回放或现场采集](docs/cases.md#profile-audit)，也可查阅[算法依据与局限](docs/algorithms/semantic-verification.md)。
+
+在主分支运行 `moon update` 和 `scripts/check.sh` 可复现固定案例。Native 核心库单测覆盖 1,619/1,650 个插桩点（98.12%）。[验收记录](docs/acceptance.md)列出独立枚举与实现变异结果。本页在线演示和新增测试随主分支更新，v0.10.1 标签保留发布时的内容。
 
 ![Go CPU 采样检查、错误定位和正确候选核验的 CLI 输出摘要](docs/assets/demo.gif)
 

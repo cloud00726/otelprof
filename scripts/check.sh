@@ -91,6 +91,14 @@ python3 -B -m tests.acceptance --cli _build/bin/otelprof --interop _build/bin/ot
 stage 'CLI input, optimization and 60 semantic regressions'
 python3 -B -m tests.regressions
 
+stage 'Go CPU and heap replay with injected stack rebinding'
+python3 -B examples/profile-audit/run.py
+
+if test "${RUNNER_OS:-}" = Linux; then
+  stage 'selected implementation mutations in an isolated module'
+  python3 -B scripts/mutation-check.py
+fi
+
 stage 'release checks'
 python3 -B -m tests.release_checks --cli _build/bin/otelprof --interop _build/bin/otelprof-interop
 

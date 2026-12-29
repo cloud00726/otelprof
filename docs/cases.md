@@ -1,4 +1,4 @@
-# 三个可复现的 OTLP Profiles 案例
+# 四个可复现的 OTLP Profiles 案例
 
 [直接在浏览器操作](https://cloud00726.github.io/otelprof/) · [样例来源及重采方法](../fixtures/README.md)
 
@@ -53,3 +53,28 @@ cli=_build/bin/otelprof
 运行 `scripts/build-web.sh` 生成 `_build/site` 并执行 Node 端端到端测试。用 `scripts/coverage.sh` 生成报告，再运行 `cp -R _build/coverage/html _build/site/coverage`（首次构建）和 `python3 -m http.server 8000 --directory _build/site`，访问 http://localhost:8000/ 。线上版本由 gh-pages 分支托管。
 
 README 动图按 CLI 的 JSON 实测值编排。需要重制时，在可解析 sharp 0.35.6 的 Node 环境中运行 `node scripts/demo-gif.cjs`。普通构建与验收无需 sharp。
+
+## 4. 检查采集器升级是否把 CPU 样本绑到了堆调用栈 <a id="profile-audit"></a>
+
+[脚本](../examples/profile-audit/run.py)用于在上线前检查一次合并。仓库里的 CPU 和堆数据来自真实 Go runtime/pprof 工作负载。错绑由脚本注入，用于演练，不代表 Collector 存在这一缺陷。复现请使用主分支，在仓库根目录运行。
+
+~~~sh
+moon update
+scripts/check.sh
+python3 examples/profile-audit/run.py --live
+~~~
+
+完整验收会自动执行固定回放。已构建 CLI 与 Go 工具时，可直接执行 `python3 examples/profile-audit/run.py`。加上 `--live` 会在本机采集 CPU 计算和堆分配数据，再转换为 OTLP。固定回放和实时采集分别写入 `_build/profile-audit/replay/` 和 `_build/profile-audit/live/`。采样可能包含本机路径和原始负载，报告留在本地。
+
+| 检查 | 固定回放的可观测结果 |
+|---|---|
+| 两种合并实现 | MoonBit 和 Collector 各自合并 27 条 CPU 与 10 条堆样本，Go 独立展开结果均与两份源数据相同 |
+| 编码对照 | 合并产物经 Go 导出为 clean.json，重新核验通过 |
+| 注入单点错误 | 只将首条 CPU 样本的 stackIndex 从 1 改为 28，指向第一条堆调用栈 |
+| 结构与语义 | validate 退出 0，verify 退出 1，错误路径包含 samples[0].stack |
+| 差异报告 | 1 字节与 1 MiB 诊断预算下均为新增 0、移除 0、修改 1。受影响的源服务为 otelprof-cpu-example |
+| 恢复 | 从原始文件重建 repaired.pb，Go 快照与原始数据一致 |
+
+在 [Playground](https://cloud00726.github.io/otelprof/) 的语义 Diff 中依次选择 `clean.json` 与 `rebound.json`，查看调用栈差异。合并核验选择 `fixtures/cpu.pb`、`fixtures/heap.pb` 与 `rebound.json`，再改为 `repaired.pb` 对比。实时模式请改用 live 目录内同次采集的两份输入。样本数和符号随主机变化，脚本按语义校验，不依赖固定行号。
+
+脚本仅在预期的错误被准确发现、重建后恢复一致时返回 0。实际部署验证外部候选时，直接运行 `otelprof verify cpu.pb heap.pb --candidate candidate.pb --json`，任何非零退出码都应阻止该候选进入下一环节。
